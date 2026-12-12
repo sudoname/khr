@@ -13,4 +13,10 @@ export class BonusController {
   mine() {
     return this.bonuses.myAwards();
   }
+
+  @RequirePermission('compensation.read')
+  @Get()
+  all() {
+    return this.bonuses.allAwards();
+  }
 }

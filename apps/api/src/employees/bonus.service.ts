@@ -24,4 +24,22 @@ export class BonusService {
     });
     return awards.map((a) => ({ ...a, amount: Number(a.amount), score: a.score === null ? null : Number(a.score) }));
   }
+
+  /** Every award in the company (HR/admin overview), newest year then biggest amount first. */
+  async allAwards() {
+    const awards = await this.db.bonusAward.findMany({
+      orderBy: [{ year: 'desc' }, { amount: 'desc' }],
+      select: {
+        id: true,
+        year: true,
+        amount: true,
+        currency: true,
+        score: true,
+        note: true,
+        awardedAt: true,
+        employee: { select: { id: true, employeeNo: true, firstName: true, lastName: true, jobTitle: true } },
+      },
+    });
+    return awards.map((a) => ({ ...a, amount: Number(a.amount), score: a.score === null ? null : Number(a.score) }));
+  }
 }
