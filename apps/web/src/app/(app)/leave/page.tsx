@@ -502,6 +502,11 @@ export default function LeavePage() {
         <Modal title="Request leave" onClose={() => setShowRequest(false)}>
           <form onSubmit={submitRequest} className="space-y-3">
             {modalError && <Alert kind="error">{modalError}</Alert>}
+            {types.length === 0 && (
+              <Alert kind="error">
+                No leave types have been configured for your company yet — ask your HR administrator to set them up.
+              </Alert>
+            )}
             <Field label="Leave type">
               <Select
                 value={reqForm.leaveTypeId}
@@ -562,7 +567,7 @@ export default function LeavePage() {
               <Button type="button" variant="secondary" onClick={() => setShowRequest(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy}>
+              <Button type="submit" disabled={busy || types.length === 0}>
                 {busy ? 'Submitting…' : 'Submit request'}
               </Button>
             </div>

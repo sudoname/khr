@@ -33,6 +33,21 @@ function slugify(name: string): string {
     .slice(0, 50) || 'company';
 }
 
+// Starter leave configuration for new workspaces (Nigerian defaults; HR can
+// edit on the Leave → Admin tab). Days/carryover feed the LeavePolicy, which
+// the balance engine reads — a paid type without a policy grants 0 days.
+const DEFAULT_LEAVE_TYPES: Array<{
+  name: string; code: string; paid: boolean; days: number; carry?: number; levels?: number;
+}> = [
+  { name: 'Annual Leave', code: 'ANNUAL', paid: true, days: 20, carry: 5 },
+  { name: 'Sick Leave', code: 'SICK', paid: true, days: 10 },
+  { name: 'Maternity Leave', code: 'MATERNITY', paid: true, days: 84, levels: 2 },
+  { name: 'Paternity Leave', code: 'PATERNITY', paid: true, days: 10 },
+  { name: 'Compassionate Leave', code: 'COMPASSIONATE', paid: true, days: 5 },
+  { name: 'Study Leave', code: 'STUDY', paid: false, days: 10, levels: 2 },
+  { name: 'Unpaid Leave', code: 'UNPAID', paid: false, days: 30 },
+];
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -142,6 +157,22 @@ export class AuthService {
       await tx.membership.create({
         data: { userId: user.id, companyId: company.id, role: 'COMPANY_ADMIN' },
       });
+      // Starter leave types so the workspace is usable immediately.
+      for (const lt of DEFAULT_LEAVE_TYPES) {
+        const type = await tx.leaveType.create({
+          data: { companyId: company.id, name: lt.name, code: lt.code, paid: lt.paid },
+        });
+        await tx.leavePolicy.create({
+          data: {
+            companyId: company.id,
+            leaveTypeId: type.id,
+            accrualMethod: 'ANNUAL_GRANT',
+            annualEntitlementDays: lt.days,
+            maxCarryoverDays: lt.carry ?? 0,
+            approvalLevels: lt.levels ?? 1,
+          },
+        });
+      }
       return { user, company };
     });
 
