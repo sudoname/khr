@@ -31,6 +31,16 @@ interface TodayAttendance {
   record: { clockInAt: string; clockOutAt: string | null; late: boolean } | null;
 }
 
+interface BonusAward {
+  id: string;
+  year: number;
+  amount: number;
+  currency: string;
+  score: number | null;
+  note: string | null;
+  awardedAt: string;
+}
+
 interface StatsOverview {
   headcount: { total: number; active: number; onLeave: number; suspended: number; terminated: number } | null;
   byDepartment: { name: string; count: number }[] | null;
@@ -83,6 +93,7 @@ function Tile({
 export default function DashboardPage() {
   const { me, can } = useSession();
   const [balances, setBalances] = useState<Balance[] | null>(null);
+  const [bonuses, setBonuses] = useState<BonusAward[] | null>(null);
   const [today, setToday] = useState<TodayAttendance | null>(null);
   const [stats, setStats] = useState<StatsOverview | null>(null);
   const [logoOk, setLogoOk] = useState(true);
@@ -93,6 +104,9 @@ export default function DashboardPage() {
     api.get<StatsOverview>('/stats/overview').then(setStats).catch(() => null);
     if (isEmployee && can('leave.request.self')) {
       api.get<Balance[]>('/leave/balances/me').then(setBalances).catch(() => setBalances([]));
+    }
+    if (isEmployee) {
+      api.get<BonusAward[]>('/bonuses/me').then(setBonuses).catch(() => setBonuses([]));
     }
     if (isEmployee && can('attendance.clock.self')) {
       api.get<TodayAttendance>('/attendance/today').then(setToday).catch(() => null);
@@ -274,6 +288,31 @@ export default function DashboardPage() {
                 ))}
               </ul>
             )}
+          </Card>
+        )}
+
+        {isEmployee && bonuses !== null && bonuses.length > 0 && (
+          <Card title="Bonus">
+            <div className="space-y-3">
+              {bonuses.map((b) => (
+                <div key={b.id} className="space-y-1 text-sm">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-slate-500">{b.year} annual bonus</span>
+                    <span className="text-lg font-semibold text-slate-900">
+                      {b.currency === 'NGN' ? '₦' : `${b.currency} `}
+                      {b.amount.toLocaleString()}
+                    </span>
+                  </div>
+                  {b.score !== null && (
+                    <div className="text-xs text-slate-400">Assessment score: {b.score}%</div>
+                  )}
+                  {b.note && <div className="text-xs text-slate-400">{b.note}</div>}
+                </div>
+              ))}
+              <p className="text-[11px] text-slate-400">
+                Discretionary award per your contract of employment; paid mid-December.
+              </p>
+            </div>
           </Card>
         )}
       </div>

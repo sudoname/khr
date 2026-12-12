@@ -365,6 +365,7 @@ model Employee {
   performanceReviews PerformanceReview[]
   courseEnrollments CourseEnrollment[]
   contract          EmploymentContract?
+  bonusAwards       BonusAward[]
 
   @@unique([companyId, workEmail])
   @@unique([companyId, employeeNo])
@@ -423,6 +424,27 @@ model Compensation {
 
   @@index([companyId])
   @@index([employeeId, effectiveDate])
+}
+
+/// Discretionary annual bonus award (contract clause: reference baseline is
+/// 50% of monthly salary, scored on a weighted assessment). Shown to the
+/// employee on their dashboard; paid mid-December.
+model BonusAward {
+  id          String   @id @default(cuid())
+  companyId   String
+  employeeId  String
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  year        Int
+  amount      Decimal  @db.Decimal(18, 2)
+  currency    String   @default("NGN")
+  /// Total weighted assessment score (0-100) that produced the amount.
+  score       Decimal? @db.Decimal(5, 2)
+  note        String?
+  awardedAt   DateTime @default(now())
+  createdById String?
+
+  @@unique([employeeId, year])
+  @@index([companyId])
 }
 
 enum EmploymentEventType {
