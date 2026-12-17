@@ -179,7 +179,9 @@ export default function PeoplePage() {
           )}
           {can('compensation.read') && (
             <a href="/api/employees/export/bank-payments" download>
-              <Button variant="secondary">Bank payment file</Button>
+              <Button variant="secondary" title="Excludes loan repayments and other payroll adjustments. Use the payroll bank schedule for net pay.">
+                Bank payment file (gross)
+              </Button>
             </a>
           )}
           {can('employee.import') && (

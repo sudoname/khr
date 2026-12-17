@@ -16,6 +16,7 @@ import { AuditService } from '../infra/audit.service';
 import { renderEmail } from '../infra/email-template';
 import { PrismaService } from '../infra/prisma.service';
 import { QueueService } from '../infra/queue.service';
+import { allocate, dueLoans, loanTransaction, verifyLoanReservations, type Allocation } from './loan-repayments';
 import {
   computePayslip,
   ENGINE_VERSION,
@@ -237,6 +238,10 @@ export class PayrollService {
       select: { employeeId: true, bonus: true, otherDeductions: true, adjustmentNote: true },
     });
     const adjustments = new Map(priorSlips.map((p) => [p.employeeId, p]));
+    const companyId = this.ctx.companyId;
+    const loans = await loanTransaction(this.prisma, companyId, (tx) =>
+      dueLoans(tx, companyId, run.year * 100 + run.month, runId),
+    );
 
     const skipped: { employeeNo: string; name: string; reason: string }[] = [];
     const slips: Array<{
@@ -247,6 +252,8 @@ export class PayrollService {
       bankAccountNumber: string | null;
       adjustmentNote: string | null;
       computed: ReturnType<typeof computePayslip>;
+      loanDeduction: Prisma.Decimal;
+      repayments: Allocation[];
     }> = [];
 
     for (const emp of employees) {
@@ -259,6 +266,17 @@ export class PayrollService {
       // comp.baseSalary is a Prisma Decimal and stays Decimal end-to-end.
       const grossMonthly = toMonthlyGross(comp.baseSalary, comp.payFrequency);
       const adj = adjustments.get(emp.id);
+      const computed = computePayslip(
+        {
+          grossMonthly,
+          annualRentDeclared: emp.annualRentDeclared,
+          bonus: adj?.bonus,
+          otherDeductions: adj?.otherDeductions,
+        },
+        settings,
+        regime,
+      );
+      const payment = allocate(computed.netPay, loans.get(emp.id));
       slips.push({
         employeeId: emp.id,
         employeeName: name,
@@ -266,16 +284,9 @@ export class PayrollService {
         bankName: emp.bankName,
         bankAccountNumber: emp.bankAccountNumber,
         adjustmentNote: adj?.adjustmentNote ?? null,
-        computed: computePayslip(
-          {
-            grossMonthly,
-            annualRentDeclared: emp.annualRentDeclared,
-            bonus: adj?.bonus,
-            otherDeductions: adj?.otherDeductions,
-          },
-          settings,
-          regime,
-        ),
+        computed: { ...computed, netPay: payment.netPay },
+        loanDeduction: payment.deduction,
+        repayments: payment.repayments,
       });
     }
 
@@ -287,6 +298,7 @@ export class PayrollService {
         totalGross: acc.totalGross.add(s.computed.grossMonthly),
         totalBonus: acc.totalBonus.add(s.computed.bonus),
         totalOtherDeductions: acc.totalOtherDeductions.add(s.computed.otherDeductions),
+        totalLoanDeductions: acc.totalLoanDeductions.add(s.loanDeduction),
         totalPaye: acc.totalPaye.add(s.computed.paye),
         totalPensionEmployee: acc.totalPensionEmployee.add(s.computed.pensionEmployee),
         totalPensionEmployer: acc.totalPensionEmployer.add(s.computed.pensionEmployer),
@@ -301,6 +313,7 @@ export class PayrollService {
         totalGross: Z,
         totalBonus: Z,
         totalOtherDeductions: Z,
+        totalLoanDeductions: Z,
         totalPaye: Z,
         totalPensionEmployee: Z,
         totalPensionEmployer: Z,
@@ -317,7 +330,6 @@ export class PayrollService {
     // extension wraps each operation in its own RLS transaction, which cannot
     // nest). Tenant scoping here is explicit: set_config activates the RLS
     // policies and every statement filters by companyId.
-    const companyId = this.ctx.companyId;
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.company_id', ${companyId}, true)`;
       // Status-conditioned update doubles as a row lock: a concurrent
@@ -330,6 +342,7 @@ export class PayrollService {
           totalGross: totals.totalGross,
           totalBonus: totals.totalBonus,
           totalOtherDeductions: totals.totalOtherDeductions,
+          totalLoanDeductions: totals.totalLoanDeductions,
           totalPaye: totals.totalPaye,
           totalPensionEmployee: totals.totalPensionEmployee,
           totalPensionEmployer: totals.totalPensionEmployer,
@@ -344,7 +357,8 @@ export class PayrollService {
       if (locked.count === 0) throw new BadRequestException('Only draft runs can be recomputed');
       await tx.payslip.deleteMany({ where: { runId, companyId } });
       if (slips.length > 0) {
-        await tx.payslip.createMany({
+        const created = await tx.payslip.createManyAndReturn({
+          select: { id: true, employeeId: true },
           data: slips.map((s) => ({
             companyId,
             runId,
@@ -359,6 +373,7 @@ export class PayrollService {
             transport: s.computed.transport,
             bonus: s.computed.bonus,
             otherDeductions: s.computed.otherDeductions,
+            loanDeduction: s.loanDeduction,
             adjustmentNote: s.adjustmentNote,
             pensionEmployee: s.computed.pensionEmployee,
             pensionEmployer: s.computed.pensionEmployer,
@@ -374,6 +389,11 @@ export class PayrollService {
             taxRegime: regime,
           })),
         });
+        const slipIds = new Map(created.map((slip) => [slip.employeeId, slip.id]));
+        const repayments = slips.flatMap((slip) =>
+          slip.repayments.map((entry) => ({ ...entry, companyId, payslipId: slipIds.get(slip.employeeId)! })),
+        );
+        if (repayments.length) await tx.loanRepayment.createMany({ data: repayments });
       }
     });
 
@@ -398,10 +418,18 @@ export class PayrollService {
     action: string,
     extraMeta: Record<string, unknown> = {},
   ) {
-    const result = await this.db.payrollRun.updateMany({
-      where: { id, status: { in: from } },
-      data,
-    });
+    const companyId = this.ctx.companyId;
+    const where = { id, companyId, status: { in: from } };
+    const result = data.status === 'APPROVED'
+      ? await loanTransaction(this.prisma, companyId, async (tx) => {
+          const changed = await tx.payrollRun.updateMany({ where, data });
+          if (changed.count) {
+            const run = await tx.payrollRun.findFirstOrThrow({ where: { id, companyId } });
+            await verifyLoanReservations(tx, companyId, run);
+          }
+          return changed;
+        })
+      : await this.db.payrollRun.updateMany({ where, data });
     if (result.count === 0) {
       const run = await this.db.payrollRun.findFirst({ where: { id }, select: { status: true } });
       if (!run) throw new NotFoundException('Payroll run not found');
@@ -478,6 +506,7 @@ export class PayrollService {
         grossMonthly: true,
         bonus: true,
         otherDeductions: true,
+        loanDeduction: true,
         paye: true,
         pensionEmployee: true,
         pensionEmployer: true,
@@ -500,6 +529,7 @@ export class PayrollService {
       ['totalGross', 'grossMonthly'],
       ['totalBonus', 'bonus'],
       ['totalOtherDeductions', 'otherDeductions'],
+      ['totalLoanDeductions', 'loanDeduction'],
       ['totalPaye', 'paye'],
       ['totalPensionEmployee', 'pensionEmployee'],
       ['totalPensionEmployer', 'pensionEmployer'],
@@ -685,6 +715,7 @@ export class PayrollService {
         nhf: true,
         nhis: true,
         otherDeductions: true,
+        loanDeduction: true,
         pensionEmployer: true,
         nsitf: true,
         itf: true,
@@ -739,6 +770,7 @@ export class PayrollService {
         { label: 'NHF', current: Number(slip.nhf), ytd: n(sum.nhf) },
         { label: 'NHIS', current: Number(slip.nhis), ytd: n(sum.nhis) },
         { label: 'Other deductions', current: Number(slip.otherDeductions), ytd: n(sum.otherDeductions) },
+        { label: 'Loan repayment', current: Number(slip.loanDeduction), ytd: n(sum.loanDeduction) },
       ]),
       employerContributions: nonZero([
         { label: 'Pension (employer)', current: Number(slip.pensionEmployer), ytd: n(sum.pensionEmployer) },

@@ -36,6 +36,7 @@ interface PayrollReport {
     totalGross: string;
     totalPaye: string;
     totalNet: string;
+    totalLoanDeductions: string;
   }[];
 }
 
@@ -238,7 +239,7 @@ export default function ReportsPage() {
         {payroll.runs.length === 0 ? (
           <Empty>No payroll runs for {payroll.year}.</Empty>
         ) : (
-          <Table headers={['Month', 'Status', 'Employees', 'Gross', 'PAYE', 'Net']}>
+          <Table headers={['Month', 'Status', 'Employees', 'Gross', 'PAYE', 'Loans', 'Net']}>
             {payroll.runs.map((r) => (
               <tr key={r.id}>
                 <td className="px-3 py-2">{MONTHS[r.month - 1]}</td>
@@ -248,6 +249,7 @@ export default function ReportsPage() {
                 <td className="px-3 py-2">{r.employees}</td>
                 <td className="px-3 py-2">{naira(r.totalGross)}</td>
                 <td className="px-3 py-2">{naira(r.totalPaye)}</td>
+                <td className="px-3 py-2">{naira(r.totalLoanDeductions)}</td>
                 <td className="px-3 py-2 font-medium">{naira(r.totalNet)}</td>
               </tr>
             ))}

@@ -23,6 +23,7 @@ const NAV: NavItem[] = [
   { href: '/leave', label: 'Leave', permission: 'leave.request.self' },
   { href: '/attendance', label: 'Attendance', permission: 'attendance.clock.self' },
   { href: '/payroll', label: 'Payroll', permission: 'payroll.read.self' },
+  { href: '/loans', label: 'Loans', permission: 'payroll.read.self' },
   { href: '/bonuses', label: 'Bonuses', permission: 'compensation.read' },
   { href: '/recruitment', label: 'Recruitment', permission: 'recruitment.read' },
   { href: '/performance', label: 'Performance', permission: 'performance.read.self' },

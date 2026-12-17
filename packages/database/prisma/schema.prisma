@@ -366,6 +366,7 @@ model Employee {
   courseEnrollments CourseEnrollment[]
   contract          EmploymentContract?
   bonusAwards       BonusAward[]
+  loans             EmployeeLoan[]
 
   @@unique([companyId, workEmail])
   @@unique([companyId, employeeNo])
@@ -643,6 +644,52 @@ enum PayrollRunStatus {
   PAID
 }
 
+enum LoanStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  DISBURSED
+}
+
+/// Principal only. Paid payslips are the source of truth for the outstanding balance.
+model EmployeeLoan {
+  id               String          @id @default(cuid())
+  companyId        String
+  employeeId       String
+  employee         Employee        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  applicantId      String
+  applicationYear  Int
+  appliedAt        DateTime        @default(now())
+  monthlySalary    Decimal         @db.Decimal(18, 2)
+  principal        Decimal         @db.Decimal(18, 2)
+  termMonths       Int
+  status           LoanStatus      @default(PENDING)
+  reviewedById     String?
+  reviewedAt       DateTime?
+  rejectionReason  String?
+  disbursedById    String?
+  disbursedAt      DateTime?
+  paymentReference String?
+  firstPeriod      Int?            // YYYYMM, first eligible payroll after disbursement
+  repayments       LoanRepayment[]
+
+  @@unique([companyId, employeeId, applicationYear])
+  @@index([companyId, status, firstPeriod])
+}
+
+/// Draft allocations are replaced on recompute. Approval reserves them and payment collects them.
+model LoanRepayment {
+  companyId String
+  loanId    String
+  loan      EmployeeLoan @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  payslipId String
+  payslip   Payslip      @relation(fields: [payslipId], references: [id], onDelete: Cascade)
+  amount    Decimal      @db.Decimal(18, 2)
+
+  @@id([loanId, payslipId])
+  @@index([companyId, payslipId])
+}
+
 model PayrollRun {
   id        String           @id @default(cuid())
   companyId String
@@ -659,6 +706,7 @@ model PayrollRun {
   totalGross           Decimal @db.Decimal(18, 2) @default(0)
   totalBonus           Decimal @db.Decimal(18, 2) @default(0)
   totalOtherDeductions Decimal @db.Decimal(18, 2) @default(0)
+  totalLoanDeductions  Decimal @db.Decimal(18, 2) @default(0)
   totalPaye            Decimal @db.Decimal(18, 2) @default(0)
   totalPensionEmployee Decimal @db.Decimal(18, 2) @default(0)
   totalPensionEmployer Decimal @db.Decimal(18, 2) @default(0)
@@ -710,8 +758,10 @@ model Payslip {
   otherAllowances Decimal @db.Decimal(18, 2) @default(0)
   /// One-off taxable bonus for this period (not pensionable).
   bonus           Decimal @db.Decimal(18, 2) @default(0)
-  /// One-off post-tax deduction (e.g. loan repayment, salary advance).
+  /// One-off post-tax deduction, separate from scheduled loan repayments.
   otherDeductions Decimal @db.Decimal(18, 2) @default(0)
+  loanDeduction   Decimal @db.Decimal(18, 2) @default(0)
+  loanRepayments  LoanRepayment[]
   /// Free-text reason shown on the payslip when adjustments are present.
   adjustmentNote  String?
 

@@ -33,7 +33,7 @@ const nextConfig = {
         // not land in any shared or disk cache. Marketing/auth pages and
         // /_next/static keep Next's default caching.
         source:
-          '/:section(account|attendance|dashboard|documents|leave|onboarding|org|payroll|people|performance|platform|profile|recruitment|reports|settings|training)/:path*',
+          '/:section(account|attendance|dashboard|documents|leave|loans|onboarding|org|payroll|people|performance|platform|profile|recruitment|reports|settings|training)/:path*',
         headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
       },
     ];

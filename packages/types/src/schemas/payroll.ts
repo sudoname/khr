@@ -57,3 +57,17 @@ export const payslipAdjustSchema = z.object({
   adjustmentNote: z.string().trim().max(300).optional(),
 });
 export type PayslipAdjustInput = z.infer<typeof payslipAdjustSchema>;
+
+export const MAX_LOAN_MONTHS = 12;
+export const loanApplicationSchema = z.object({
+  amount: z.union([z.string(), z.number()]).transform(String)
+    .refine((s) => /^\d{1,16}(\.\d{1,2})?$/.test(s) && /[1-9]/.test(s), {
+      message: 'Enter a positive amount with up to two decimal places.',
+    }),
+  termMonths: z.number().int().min(1).max(MAX_LOAN_MONTHS),
+  consent: z.literal(true),
+}).strict();
+export type LoanApplicationInput = z.infer<typeof loanApplicationSchema>;
+
+export const loanRejectionSchema = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
+export const loanDisbursementSchema = z.object({ reference: z.string().trim().min(1).max(100) }).strict();
