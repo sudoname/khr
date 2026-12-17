@@ -26,6 +26,7 @@ interface Payslip {
   paye: string;
   bonus: string;
   otherDeductions: string;
+  loanDeduction: string;
   adjustmentNote: string | null;
   netPay: string;
 }
@@ -39,6 +40,7 @@ interface RunDetail {
   totalGross: string;
   totalBonus: string;
   totalOtherDeductions: string;
+  totalLoanDeductions: string;
   totalPaye: string;
   totalPensionEmployee: string;
   totalPensionEmployer: string;
@@ -221,7 +223,7 @@ export default function PayrollRunPage() {
               href={`/api/payroll/runs/${run.id}/bank-schedule`}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              Bank schedule (CSV)
+              Net pay bank schedule (CSV)
             </a>
           )}
         </div>
@@ -241,6 +243,7 @@ export default function PayrollRunPage() {
           ['NHIS', run.totalNhis],
           ['Rent relief', run.totalRentRelief],
           ['Other deductions', run.totalOtherDeductions],
+          ['Loan repayments', run.totalLoanDeductions],
           ['Net pay', run.totalNet],
         ].map(([label, value]) => (
           <div key={label} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
@@ -256,7 +259,7 @@ export default function PayrollRunPage() {
             No payslips in this run. Add compensation records for your employees, then recompute.
           </Empty>
         ) : (
-          <Table headers={['Employee', 'Bank', 'Gross', 'Bonus', 'PAYE', 'Pension', 'Other ded.', 'Net pay', '']}>
+          <Table headers={['Employee', 'Bank', 'Gross', 'Bonus', 'PAYE', 'Pension', 'Other ded.', 'Loans', 'Net pay', '']}>
             {run.payslips.map((slip) => (
               <tr key={slip.id}>
                 <td className="px-3 py-2">
@@ -283,6 +286,7 @@ export default function PayrollRunPage() {
                 <td className="px-3 py-2">{formatNgn(slip.paye)}</td>
                 <td className="px-3 py-2">{formatNgn(slip.pensionEmployee)}</td>
                 <td className="px-3 py-2">{formatNgn(slip.otherDeductions)}</td>
+                <td className="px-3 py-2">{formatNgn(slip.loanDeduction)}</td>
                 <td className="px-3 py-2 font-semibold">{formatNgn(slip.netPay)}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
                   {manage && run.status === 'DRAFT' && (

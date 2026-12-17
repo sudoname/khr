@@ -35,6 +35,8 @@ export const TENANT_MODELS: ReadonlySet<string> = new Set([
   'PayrollSettings',
   'PayrollRun',
   'Payslip',
+  'EmployeeLoan',
+  'LoanRepayment',
   'JobPosting',
   'Candidate',
   'Application',

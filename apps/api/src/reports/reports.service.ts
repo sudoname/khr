@@ -234,6 +234,7 @@ export class ReportsService {
         totalPensionEmployer: true,
         totalNhf: true,
         totalNhis: true,
+        totalLoanDeductions: true,
         totalNet: true,
         payslips: { select: { id: true } },
       },
@@ -252,6 +253,7 @@ export class ReportsService {
         totalPensionEmployer: r.totalPensionEmployer,
         totalNhf: r.totalNhf,
         totalNhis: r.totalNhis,
+        totalLoanDeductions: r.totalLoanDeductions,
         totalNet: r.totalNet,
       })),
     };
@@ -271,6 +273,7 @@ export class ReportsService {
         totalPensionEmployer: String(r.totalPensionEmployer),
         totalNhf: String(r.totalNhf),
         totalNhis: String(r.totalNhis),
+        totalLoanDeductions: String(r.totalLoanDeductions),
         totalNet: String(r.totalNet),
       })),
       { header: true },

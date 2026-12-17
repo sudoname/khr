@@ -31,6 +31,7 @@ interface MyPayslip {
   nhf: string;
   nhis: string;
   otherDeductions: string;
+  loanDeduction: string;
   adjustmentNote: string | null;
   netPay: string;
   run: { year: number; month: number; paidAt: string | null };
@@ -339,6 +340,7 @@ export default function PayrollPage() {
                           <ItemLine label="NHF" value={slip.nhf} />
                           <ItemLine label="NHIS" value={slip.nhis} />
                           <ItemLine label="Other" value={slip.otherDeductions} />
+                          <ItemLine label="Loan repayment" value={slip.loanDeduction} />
                         </div>
                         <div>
                           <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
