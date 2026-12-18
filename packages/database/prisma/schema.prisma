@@ -651,7 +651,8 @@ enum LoanStatus {
   DISBURSED
 }
 
-/// Principal only. Paid payslips are the source of truth for the outstanding balance.
+/// Paid payslips are the source of truth for the outstanding balance.
+/// Total repayable = principal + flat interest (interestRate %, default 0).
 model EmployeeLoan {
   id               String          @id @default(cuid())
   companyId        String
@@ -662,6 +663,7 @@ model EmployeeLoan {
   appliedAt        DateTime        @default(now())
   monthlySalary    Decimal         @db.Decimal(18, 2)
   principal        Decimal         @db.Decimal(18, 2)
+  interestRate     Decimal         @default(0) @db.Decimal(5, 2)
   termMonths       Int
   status           LoanStatus      @default(PENDING)
   reviewedById     String?
@@ -672,6 +674,16 @@ model EmployeeLoan {
   paymentReference String?
   firstPeriod      Int?            // YYYYMM, first eligible payroll after disbursement
   repayments       LoanRepayment[]
+
+  // Loan agreement signature: required after approval, before payout.
+  signedAt          DateTime?
+  signedName        String?
+  signatureImage    String? // PNG data URL captured from the signature pad
+  signatureHash     String? // SHA-256 over the loan terms + signature image + metadata
+  signatureIp       String?
+  signatureLat      Decimal?  @db.Decimal(9, 6)
+  signatureLng      Decimal?  @db.Decimal(9, 6)
+  signatureAccuracy Decimal?  @db.Decimal(8, 2) // metres, from the browser
 
   @@unique([companyId, employeeId, applicationYear])
   @@index([companyId, status, firstPeriod])
@@ -966,7 +978,8 @@ enum DocumentCategory {
 /// Stored in the database (same pattern as avatars/logos) so files survive
 /// container rebuilds. `employeeId` null = company-level document.
 /// Access: `document.manage` sees everything; an employee sees their own
-/// documents plus company-level ones.
+/// documents plus company-level ones. `restricted` documents are visible
+/// only to `document.manage` holders (HR/admin), regardless of employeeId.
 model Document {
   id           String           @id @default(cuid())
   companyId    String
@@ -977,6 +990,7 @@ model Document {
   mime         String
   size         Int
   data         Bytes
+  restricted   Boolean          @default(false)
   uploadedById String?
   createdAt    DateTime         @default(now())
 

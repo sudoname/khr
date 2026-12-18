@@ -1,6 +1,6 @@
 import { Prisma } from '@peopleflow/database';
-import { loanApplicationSchema } from '@peopleflow/types';
-import { allocate, installment, loanCalendar } from './loan-repayments';
+import { loanApplicationSchema, loanApprovalSchema } from '@peopleflow/types';
+import { addPeriods, allocate, installment, loanCalendar, totalRepayable } from './loan-repayments';
 
 const D = Prisma.Decimal;
 
@@ -24,6 +24,25 @@ describe('employee loan rules', () => {
       { termMonths: 2.5 }, { interestRate: 0.2 }, { employeeId: 'other' }, { applicationYear: 2027 }]) {
       expect(loanApplicationSchema.safeParse({ ...valid, ...changes }).success).toBe(false);
     }
+  });
+
+  it('defaults the approval rate to 0% and rejects negative, oversized or malformed rates', () => {
+    expect(loanApprovalSchema.parse({})).toEqual({ interestRate: '0' });
+    expect(loanApprovalSchema.parse({ interestRate: 2.5 })).toEqual({ interestRate: '2.5' });
+    expect(loanApprovalSchema.parse({ interestRate: '10' })).toEqual({ interestRate: '10' });
+    for (const interestRate of [-1, '100.01', 101, '1.005', '1e1', 'abc', NaN, Infinity]) {
+      expect(loanApprovalSchema.safeParse({ interestRate }).success).toBe(false);
+    }
+  });
+
+  it('applies flat interest once over the term and schedules the final period', () => {
+    expect(totalRepayable(new D('100000'), 0).eq('100000')).toBe(true);
+    expect(totalRepayable(new D('100000'), '10').eq('110000')).toBe(true);
+    expect(totalRepayable(new D('333.33'), '2.5').eq('341.66')).toBe(true); // half-up to a kobo
+    expect(installment(totalRepayable(new D('100000'), 10), 12).eq('9166.67')).toBe(true);
+    expect(addPeriods(202612, 1)).toBe(202701);
+    expect(addPeriods(202701, 11)).toBe(202712);
+    expect(addPeriods(202702, 12)).toBe(202802);
   });
 
   it('never exceeds the available paycheck and gives older loans priority', () => {

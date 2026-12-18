@@ -34,6 +34,7 @@ const LIST_SELECT = {
   category: true,
   mime: true,
   size: true,
+  restricted: true,
   uploadedById: true,
   createdAt: true,
   employee: { select: { id: true, firstName: true, lastName: true, employeeNo: true } },
@@ -51,11 +52,17 @@ export class DocumentsService {
     return this.prisma.tenant(this.ctx.companyId);
   }
 
-  /** `document.manage` sees everything; others see their own + company-level docs. */
+  /**
+   * `document.manage` sees everything; others see their own + company-level
+   * docs, excluding restricted (HR/admin-only) documents.
+   */
   private visibilityWhere() {
     if (this.ctx.can('document.manage')) return {};
     const selfId = this.ctx.employeeIdOrNull;
-    return { OR: [{ employeeId: null }, ...(selfId ? [{ employeeId: selfId }] : [])] };
+    return {
+      restricted: false,
+      OR: [{ employeeId: null }, ...(selfId ? [{ employeeId: selfId }] : [])],
+    };
   }
 
   async list(query: { employeeId?: string; category?: string }) {
@@ -91,6 +98,7 @@ export class DocumentsService {
         mime,
         size: file.buffer.length,
         data: file.buffer,
+        restricted: meta.restricted,
         uploadedById: this.ctx.userIdOrNull,
       },
       select: LIST_SELECT,
@@ -98,7 +106,13 @@ export class DocumentsService {
     await this.audit.log('document.uploaded', {
       entity: 'Document',
       entityId: document.id,
-      meta: { name: meta.name, category: meta.category, employeeId, size: file.buffer.length },
+      meta: {
+        name: meta.name,
+        category: meta.category,
+        employeeId,
+        size: file.buffer.length,
+        restricted: meta.restricted,
+      },
     });
     return document;
   }
@@ -106,10 +120,12 @@ export class DocumentsService {
   async download(id: string) {
     const document = await this.db.document.findFirst({
       where: { id },
-      select: { id: true, employeeId: true, name: true, mime: true, data: true },
+      select: { id: true, employeeId: true, name: true, mime: true, data: true, restricted: true },
     });
     if (!document) throw new NotFoundException('Document not found');
     if (!this.ctx.can('document.manage')) {
+      // Do not reveal that a restricted document exists.
+      if (document.restricted) throw new NotFoundException('Document not found');
       const selfId = this.ctx.employeeIdOrNull;
       if (document.employeeId !== null && document.employeeId !== selfId)
         throw new ForbiddenException('You can only download your own documents');
