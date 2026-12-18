@@ -1,7 +1,8 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import {
-  loanApplicationSchema, loanDisbursementSchema, loanRejectionSchema, type LoanApplicationInput,
+  loanApplicationSchema, loanApprovalSchema, loanDisbursementSchema, loanRejectionSchema,
+  type LoanApplicationInput, type LoanApprovalInput,
 } from '@peopleflow/types';
 import { RequirePermission } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
@@ -32,8 +33,8 @@ export class LoansController {
 
   @RequirePermission('payroll.approve')
   @Post(':id/approve')
-  approve(@Param('id') id: string) {
-    return this.loans.decide(id, { action: 'approve' });
+  approve(@Param('id') id: string, @Body(new ZodPipe(loanApprovalSchema)) body: LoanApprovalInput) {
+    return this.loans.decide(id, { action: 'approve', interestRate: body.interestRate });
   }
 
   @RequirePermission('payroll.approve')

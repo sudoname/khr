@@ -11,6 +11,7 @@ interface Doc {
   category: string;
   mime: string;
   size: number;
+  restricted: boolean;
   createdAt: string;
   employee: { id: string; firstName: string; lastName: string; employeeNo: string } | null;
 }
@@ -46,7 +47,7 @@ export default function DocumentsPage() {
 
   const [showUpload, setShowUpload] = useState(false);
   const [modalError, setModalError] = useState('');
-  const [form, setForm] = useState({ name: '', category: 'OTHER', employeeId: '' });
+  const [form, setForm] = useState({ name: '', category: 'OTHER', employeeId: '', restricted: false });
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -82,13 +83,14 @@ export default function DocumentsPage() {
       fd.append('name', form.name || file.name);
       fd.append('category', form.category);
       if (form.employeeId) fd.append('employeeId', form.employeeId);
+      if (form.restricted) fd.append('restricted', 'true');
       const res = await fetch('/api/documents', { method: 'POST', credentials: 'include', body: fd });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { message?: string };
         throw new Error(body.message ?? `Upload failed (${res.status})`);
       }
       setShowUpload(false);
-      setForm({ name: '', category: 'OTHER', employeeId: '' });
+      setForm({ name: '', category: 'OTHER', employeeId: '', restricted: false });
       setNotice('Document uploaded.');
       await load();
     } catch (err) {
@@ -133,7 +135,14 @@ export default function DocumentsPage() {
           <Table headers={['Name', 'Category', 'Belongs to', 'Size', 'Uploaded', '']}>
             {docs.map((doc) => (
               <tr key={doc.id}>
-                <td className="px-3 py-2 font-medium text-slate-800">{doc.name}</td>
+                <td className="px-3 py-2 font-medium text-slate-800">
+                  {doc.name}
+                  {doc.restricted && (
+                    <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                      HR/Admin only
+                    </span>
+                  )}
+                </td>
                 <td className="px-3 py-2">
                   <Badge>{CATEGORY_LABELS[doc.category] ?? doc.category}</Badge>
                 </td>
@@ -197,6 +206,20 @@ export default function DocumentsPage() {
                 </Select>
               </Field>
             </div>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={form.restricted}
+                onChange={(e) => setForm({ ...form, restricted: e.target.checked })}
+              />
+              <span>
+                Restricted — visible to HR and admins only
+                <span className="block text-xs text-slate-500">
+                  Hidden from regular employees, even for company-wide documents.
+                </span>
+              </span>
+            </label>
             <Button type="submit" disabled={busy}>
               Upload
             </Button>

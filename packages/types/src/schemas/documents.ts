@@ -17,6 +17,14 @@ export const documentUploadSchema = z.object({
   category: z.enum(DOCUMENT_CATEGORIES).default('OTHER'),
   /** Omitted or empty = company-level document. */
   employeeId: z.string().optional().or(z.literal('')),
+  /**
+   * Restricted documents are visible only to `document.manage` holders
+   * (HR/admin). Arrives as a string in multipart form data.
+   */
+  restricted: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
 });
 export type DocumentUploadInput = z.infer<typeof documentUploadSchema>;
 

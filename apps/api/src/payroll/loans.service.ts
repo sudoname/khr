@@ -4,7 +4,7 @@ import type { LoanApplicationInput } from '@peopleflow/types';
 import { AppContext } from '../context/app-context';
 import { AuditService } from '../infra/audit.service';
 import { PrismaService } from '../infra/prisma.service';
-import { installment, loanCalendar, loanTransaction, remaining } from './loan-repayments';
+import { addPeriods, installment, loanCalendar, loanTransaction, remaining, totalRepayable } from './loan-repayments';
 import { toMonthlyGross } from './nigeria-tax';
 
 const history = {
@@ -17,14 +17,18 @@ const history = {
 type Loan = Prisma.EmployeeLoanGetPayload<{ include: typeof history }>;
 
 function summary(loan: Loan) {
-  const balance = loan.status === 'DISBURSED' ? remaining(loan.principal, loan.repayments) : null;
+  const total = totalRepayable(loan.principal, loan.interestRate);
+  const balance = loan.status === 'DISBURSED' ? remaining(total, loan.repayments) : null;
   return {
     id: loan.id, employee: loan.employee, employeeId: loan.employeeId,
     applicationYear: loan.applicationYear, appliedAt: loan.appliedAt,
     principal: loan.principal, termMonths: loan.termMonths,
-    installment: installment(loan.principal, loan.termMonths),
-    status: balance?.isZero() ? 'REPAID' : loan.status,
+    interestRate: loan.interestRate, totalRepayable: total,
+    installment: installment(total, loan.termMonths),
+    status: balance?.lte(0) ? 'REPAID' : loan.status,
     balance, rejectionReason: loan.rejectionReason, firstPeriod: loan.firstPeriod,
+    // Expected final deduction, assuming full installments every month.
+    lastPeriod: loan.firstPeriod === null ? null : addPeriods(loan.firstPeriod, loan.termMonths - 1),
     disbursedAt: loan.disbursedAt, paymentReference: loan.paymentReference,
     repayments: loan.repayments.map((r) => ({ amount: r.amount, ...r.payslip.run }))
       .sort((a, b) => b.year - a.year || b.month - a.month),
@@ -70,11 +74,11 @@ export class LoansService {
       orderBy: { appliedAt: 'desc' },
       include: history,
     });
-    // An earlier year's unpaid principal still counts towards the five-month limit.
+    // An earlier year's unpaid balance still counts towards the five-month limit.
     let available = salary.mul(5);
     for (const loan of loans) {
       if (loan.id !== excludeId && loan.status !== 'REJECTED') {
-        available = available.sub(remaining(loan.principal, loan.repayments));
+        available = available.sub(remaining(totalRepayable(loan.principal, loan.interestRate), loan.repayments));
       }
     }
     return {
@@ -131,8 +135,8 @@ export class LoansService {
     return loan;
   }
 
-  async decide(id: string, decision: { action: 'approve' } | { action: 'reject'; reason: string } |
-    { action: 'disburse'; reference: string }) {
+  async decide(id: string, decision: { action: 'approve'; interestRate: string } |
+    { action: 'reject'; reason: string } | { action: 'disburse'; reference: string }) {
     const { companyId, userId } = this.ctx;
     const updated = await loanTransaction(this.prisma, companyId, async (tx) => {
       const loan = await tx.employeeLoan.findFirst({ where: { id, companyId } });
@@ -152,11 +156,14 @@ export class LoansService {
         data = { status: 'REJECTED', reviewedById: userId, reviewedAt: now, rejectionReason: decision.reason };
       } else {
         const info = await this.eligibility(tx, loan.employeeId, now, loan.id);
-        if (loan.principal.gt(info.available) || installment(loan.principal, loan.termMonths).gt(info.salary)) {
-          throw new ConflictException('The employee’s current salary or outstanding principal no longer supports this loan.');
+        // Terms are fixed at approval: flat interest (default 0%) over the term.
+        const rate = decision.action === 'approve' ? new Prisma.Decimal(decision.interestRate) : loan.interestRate;
+        const monthly = installment(totalRepayable(loan.principal, rate), loan.termMonths);
+        if (loan.principal.gt(info.available) || monthly.gt(info.salary)) {
+          throw new ConflictException('The employee’s current salary or outstanding balance no longer supports this loan.');
         }
         data = decision.action === 'approve'
-          ? { status: 'APPROVED', reviewedById: userId, reviewedAt: now }
+          ? { status: 'APPROVED', reviewedById: userId, reviewedAt: now, interestRate: rate }
           : {
               status: 'DISBURSED', disbursedById: userId, disbursedAt: now,
               paymentReference: decision.reference, firstPeriod: info.calendar.firstPeriod,
@@ -164,10 +171,13 @@ export class LoansService {
       }
       return tx.employeeLoan.update({
         where: { id, companyId, status: loan.status }, data,
-        select: { id: true, status: true, firstPeriod: true },
+        select: { id: true, status: true, firstPeriod: true, interestRate: true },
       });
     });
-    await this.audit.log(`loan.${updated.status.toLowerCase()}`, { entity: 'EmployeeLoan', entityId: id });
+    await this.audit.log(`loan.${updated.status.toLowerCase()}`, {
+      entity: 'EmployeeLoan', entityId: id,
+      meta: decision.action === 'approve' ? { interestRate: decision.interestRate } : {},
+    });
     return updated;
   }
 }

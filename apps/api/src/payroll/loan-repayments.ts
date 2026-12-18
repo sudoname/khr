@@ -19,9 +19,20 @@ export function loanCalendar(now: Date, timeZone: string) {
   };
 }
 
-// Round up to a kobo. The remaining principal caps the final installment.
-export function installment(principal: Amount, termMonths: number) {
-  return principal.div(termMonths).toDecimalPlaces(2, D.ROUND_UP);
+/** Principal plus flat, non-compounding interest applied once over the term. */
+export function totalRepayable(principal: Amount, interestRate: Amount | string | number) {
+  return principal.mul(new D(interestRate).div(100).add(1)).toDecimalPlaces(2, D.ROUND_HALF_UP);
+}
+
+// Round up to a kobo. The remaining balance caps the final installment.
+export function installment(totalRepayable: Amount, termMonths: number) {
+  return totalRepayable.div(termMonths).toDecimalPlaces(2, D.ROUND_UP);
+}
+
+/** YYYYMM arithmetic: the period `months` calendar months after `period`. */
+export function addPeriods(period: number, months: number) {
+  const index = Math.floor(period / 100) * 12 + ((period % 100) - 1) + months;
+  return Math.floor(index / 12) * 100 + (index % 12) + 1;
 }
 
 /** Serialize funding and payroll approvals per company. The next statement sees
@@ -34,8 +45,8 @@ export function loanTransaction<T>(prisma: PrismaClient, companyId: string, fn: 
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }
 
-export function remaining(principal: Amount, repayments: { amount: Amount }[]) {
-  return repayments.reduce((balance, entry) => balance.sub(entry.amount), principal);
+export function remaining(totalRepayable: Amount, repayments: { amount: Amount }[]) {
+  return repayments.reduce((balance, entry) => balance.sub(entry.amount), totalRepayable);
 }
 
 type DueLoan = { id: string; balance: Amount; installment: Amount };
@@ -45,7 +56,7 @@ export async function dueLoans(tx: Tx, companyId: string, period: number, runId:
   const loans = await tx.employeeLoan.findMany({
     where: { companyId, status: 'DISBURSED', firstPeriod: { lte: period } },
     select: {
-      id: true, employeeId: true, principal: true, termMonths: true,
+      id: true, employeeId: true, principal: true, interestRate: true, termMonths: true,
       repayments: {
         where: {
           companyId,
@@ -58,10 +69,11 @@ export async function dueLoans(tx: Tx, companyId: string, period: number, runId:
   });
   const byEmployee = new Map<string, DueLoan[]>();
   for (const loan of loans) {
-    const balance = remaining(loan.principal, loan.repayments);
+    const total = totalRepayable(loan.principal, loan.interestRate);
+    const balance = remaining(total, loan.repayments);
     if (balance.lte(0)) continue;
     const due = byEmployee.get(loan.employeeId) ?? [];
-    due.push({ id: loan.id, balance, installment: installment(loan.principal, loan.termMonths) });
+    due.push({ id: loan.id, balance, installment: installment(total, loan.termMonths) });
     byEmployee.set(loan.employeeId, due);
   }
   return byEmployee;

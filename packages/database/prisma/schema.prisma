@@ -651,7 +651,8 @@ enum LoanStatus {
   DISBURSED
 }
 
-/// Principal only. Paid payslips are the source of truth for the outstanding balance.
+/// Paid payslips are the source of truth for the outstanding balance.
+/// Total repayable = principal + flat interest (interestRate %, default 0).
 model EmployeeLoan {
   id               String          @id @default(cuid())
   companyId        String
@@ -662,6 +663,7 @@ model EmployeeLoan {
   appliedAt        DateTime        @default(now())
   monthlySalary    Decimal         @db.Decimal(18, 2)
   principal        Decimal         @db.Decimal(18, 2)
+  interestRate     Decimal         @default(0) @db.Decimal(5, 2)
   termMonths       Int
   status           LoanStatus      @default(PENDING)
   reviewedById     String?
@@ -966,7 +968,8 @@ enum DocumentCategory {
 /// Stored in the database (same pattern as avatars/logos) so files survive
 /// container rebuilds. `employeeId` null = company-level document.
 /// Access: `document.manage` sees everything; an employee sees their own
-/// documents plus company-level ones.
+/// documents plus company-level ones. `restricted` documents are visible
+/// only to `document.manage` holders (HR/admin), regardless of employeeId.
 model Document {
   id           String           @id @default(cuid())
   companyId    String
@@ -977,6 +980,7 @@ model Document {
   mime         String
   size         Int
   data         Bytes
+  restricted   Boolean          @default(false)
   uploadedById String?
   createdAt    DateTime         @default(now())
 

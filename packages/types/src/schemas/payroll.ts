@@ -71,3 +71,12 @@ export type LoanApplicationInput = z.infer<typeof loanApplicationSchema>;
 
 export const loanRejectionSchema = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
 export const loanDisbursementSchema = z.object({ reference: z.string().trim().min(1).max(100) }).strict();
+
+/** Flat interest over the whole term, set by the approver. Defaults to 0%. */
+export const loanApprovalSchema = z.object({
+  interestRate: z.union([z.string(), z.number()]).default(0).transform(String)
+    .refine((s) => /^\d{1,3}(\.\d{1,2})?$/.test(s) && Number(s) <= 100, {
+      message: 'Enter an interest rate between 0 and 100 with up to two decimal places.',
+    }),
+}).strict();
+export type LoanApprovalInput = z.infer<typeof loanApprovalSchema>;
