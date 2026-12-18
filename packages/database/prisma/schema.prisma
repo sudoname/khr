@@ -685,6 +685,17 @@ model EmployeeLoan {
   signatureLng      Decimal?  @db.Decimal(9, 6)
   signatureAccuracy Decimal?  @db.Decimal(8, 2) // metres, from the browser
 
+  // Employer countersignature: an approver signs on screen for the company.
+  employerSignedAt          DateTime?
+  employerSignedById        String?
+  employerSignedName        String?
+  employerSignatureImage    String? // PNG data URL captured from the signature pad
+  employerSignatureHash     String? // SHA-256 over the loan terms + signature image + metadata
+  employerSignatureIp       String?
+  employerSignatureLat      Decimal?  @db.Decimal(9, 6)
+  employerSignatureLng      Decimal?  @db.Decimal(9, 6)
+  employerSignatureAccuracy Decimal?  @db.Decimal(8, 2) // metres, from the browser
+
   @@unique([companyId, employeeId, applicationYear])
   @@index([companyId, status, firstPeriod])
 }

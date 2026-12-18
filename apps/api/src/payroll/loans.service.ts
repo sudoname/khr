@@ -19,6 +19,11 @@ const history = {
 } satisfies Prisma.EmployeeLoanInclude;
 type Loan = Prisma.EmployeeLoanGetPayload<{ include: typeof history }>;
 
+const gpsDisplay = (lat: Prisma.Decimal | null, lng: Prisma.Decimal | null, accuracy: Prisma.Decimal | null) =>
+  lat != null && lng != null
+    ? `${Number(lat).toFixed(6)}, ${Number(lng).toFixed(6)}${accuracy != null ? ` (\u00b1${Math.round(Number(accuracy))}m)` : ''}`
+    : null;
+
 function summary(loan: Loan) {
   const total = totalRepayable(loan.principal, loan.interestRate);
   const balance = loan.status === 'DISBURSED' ? remaining(total, loan.repayments) : null;
@@ -31,6 +36,7 @@ function summary(loan: Loan) {
     status: balance?.lte(0) ? 'REPAID' : loan.status,
     balance, rejectionReason: loan.rejectionReason, firstPeriod: loan.firstPeriod,
     signedAt: loan.signedAt, signedName: loan.signedName,
+    employerSignedAt: loan.employerSignedAt, employerSignedName: loan.employerSignedName,
     // Expected final deduction, assuming full installments every month.
     lastPeriod: loan.firstPeriod === null ? null : addPeriods(loan.firstPeriod, loan.termMonths - 1),
     disbursedAt: loan.disbursedAt, paymentReference: loan.paymentReference,
@@ -167,8 +173,10 @@ export class LoansService {
         if (info.active) {
           throw new ConflictException('The employee already has another active loan. It must be fully repaid first.');
         }
-        if (decision.action === 'disburse' && !loan.signedAt) {
-          throw new ConflictException('The employee has not signed the loan agreement yet.');
+        if (decision.action === 'disburse' && (!loan.signedAt || !loan.employerSignedAt)) {
+          throw new ConflictException(!loan.signedAt
+            ? 'The employee has not signed the loan agreement yet.'
+            : 'No one has signed the loan agreement for the company yet.');
         }
         // Terms are fixed at approval: flat interest (default 0%) over the term.
         const rate = decision.action === 'approve' ? new Prisma.Decimal(decision.interestRate) : loan.interestRate;
@@ -246,6 +254,62 @@ export class LoansService {
       entity: 'EmployeeLoan', entityId: id,
       meta: {
         signatureHash, ip: signatureIp,
+        latitude: input.latitude ?? null, longitude: input.longitude ?? null, accuracy: input.accuracy ?? null,
+      },
+    });
+    return signed;
+  }
+
+  /**
+   * On-screen countersignature for the company by a loan approver — either
+   * party may sign first, but payout needs both. Same evidence trail as the
+   * borrower's signature; the signer cannot be the borrower or applicant.
+   */
+  async employerSign(id: string, input: ContractSignInput) {
+    const { companyId, userId } = this.ctx;
+    const loan = await this.prisma.tenant(companyId).employeeLoan.findFirst({ where: { id } });
+    if (!loan) throw new NotFoundException('Loan application not found.');
+    if (loan.employeeId === this.ctx.employeeIdOrNull || loan.applicantId === userId) {
+      throw new ForbiddenException('Another administrator must sign your own loan for the company.');
+    }
+    if (loan.status !== 'APPROVED') {
+      throw new ConflictException('The agreement is signed after approval and before payout.');
+    }
+    if (loan.employerSignedAt) throw new ConflictException('The company has already signed this agreement.');
+
+    const signer = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId }, select: { firstName: true, lastName: true },
+    });
+    const employerSignedAt = new Date();
+    const employerSignatureIp = this.ctx.ip ?? null;
+    const employerSignedName = `${signer.firstName} ${signer.lastName}`;
+    const employerSignatureHash = createHash('sha256')
+      .update(JSON.stringify({
+        loanId: loan.id, employeeId: loan.employeeId, signedById: userId,
+        principal: loan.principal.toFixed(2), interestRate: loan.interestRate.toFixed(2),
+        termMonths: loan.termMonths,
+        totalRepayable: totalRepayable(loan.principal, loan.interestRate).toFixed(2),
+        signedName: employerSignedName, signedAt: employerSignedAt.toISOString(),
+        signatureIp: employerSignatureIp,
+        latitude: input.latitude ?? null, longitude: input.longitude ?? null,
+        signatureImage: input.signatureImage,
+      }))
+      .digest('hex');
+
+    const signed = await this.prisma.tenant(companyId).employeeLoan.update({
+      where: { id, companyId, status: 'APPROVED', employerSignedAt: null },
+      data: {
+        employerSignedAt, employerSignedById: userId, employerSignedName,
+        employerSignatureImage: input.signatureImage, employerSignatureHash, employerSignatureIp,
+        employerSignatureLat: input.latitude ?? null, employerSignatureLng: input.longitude ?? null,
+        employerSignatureAccuracy: input.accuracy ?? null,
+      },
+      select: { id: true, status: true, employerSignedAt: true },
+    });
+    await this.audit.log('loan.employer_signed', {
+      entity: 'EmployeeLoan', entityId: id,
+      meta: {
+        signatureHash: employerSignatureHash, ip: employerSignatureIp,
         latitude: input.latitude ?? null, longitude: input.longitude ?? null, accuracy: input.accuracy ?? null,
       },
     });
@@ -359,14 +423,18 @@ export class LoansService {
               signedAtDisplay: `${longDate(loan.signedAt)}, ${loan.signedAt.toISOString().slice(11, 16)} UTC`,
               hash: loan.signatureHash,
               ip: loan.signatureIp,
-              gps:
-                loan.signatureLat != null && loan.signatureLng != null
-                  ? `${Number(loan.signatureLat).toFixed(6)}, ${Number(loan.signatureLng).toFixed(6)}${
-                      loan.signatureAccuracy != null
-                        ? ` (\u00b1${Math.round(Number(loan.signatureAccuracy))}m)`
-                        : ''
-                    }`
-                  : null,
+              gps: gpsDisplay(loan.signatureLat, loan.signatureLng, loan.signatureAccuracy),
+            }
+          : undefined,
+      employerSignature:
+        loan.employerSignedAt && loan.employerSignatureImage && loan.employerSignatureHash
+          ? {
+              image: loan.employerSignatureImage,
+              signedName: loan.employerSignedName ?? company.name,
+              signedAtDisplay: `${longDate(loan.employerSignedAt)}, ${loan.employerSignedAt.toISOString().slice(11, 16)} UTC`,
+              hash: loan.employerSignatureHash,
+              ip: loan.employerSignatureIp,
+              gps: gpsDisplay(loan.employerSignatureLat, loan.employerSignatureLng, loan.employerSignatureAccuracy),
             }
           : undefined,
     });

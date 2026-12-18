@@ -29,6 +29,15 @@ export interface ContractPdfData {
     ip: string | null;
     gps: string | null;
   };
+  /** Present once someone has countersigned on-screen for the employer. */
+  employerSignature?: {
+    image: string;
+    signedName: string;
+    signedAtDisplay: string;
+    hash: string;
+    ip: string | null;
+    gps: string | null;
+  };
 }
 
 const MARGIN = 56;
@@ -167,32 +176,39 @@ export function renderContractPdf(data: ContractPdfData): Promise<Buffer> {
       doc.font('Helvetica').fontSize(9).fillColor(DARK).text(`Name: ${name}`, x, y + 46, { lineBreak: false });
       doc.text(`Date: ${date ?? '____________________'}`, x, y + 60, { lineBreak: false });
     };
-    signatory(MARGIN, 'For the Employer (signature)', '____________________________');
     const sig = data.signature;
-    if (sig) {
-      // Drawn signature image sits above the employee's signature line.
+    const esig = data.employerSignature;
+    // Drawn signature image sits above the party's signature line.
+    const drawSignatureImage = (image: string, x: number) => {
       try {
-        const png = Buffer.from(sig.image.slice(sig.image.indexOf(',') + 1), 'base64');
-        doc.image(png, COL2_X, y + 2, { fit: [COL_W, 36] });
+        const png = Buffer.from(image.slice(image.indexOf(',') + 1), 'base64');
+        doc.image(png, x, y + 2, { fit: [COL_W, 36] });
       } catch {
         // Corrupt stored image: fall back to the bare signature line.
       }
-    }
+    };
+    if (esig) drawSignatureImage(esig.image, MARGIN);
+    signatory(MARGIN, 'For the Employer (signature)', esig?.signedName ?? '____________________________', esig?.signedAtDisplay);
+    if (sig) drawSignatureImage(sig.image, COL2_X);
     signatory(COL2_X, 'Employee (signature)', sig?.signedName ?? data.employeeName, sig?.signedAtDisplay);
     y += 86;
 
-    if (sig) {
+    if (sig || esig) {
       ensureSpace(70);
       paragraph('DIGITAL SIGNATURE RECORD', { font: 'Helvetica-Bold', size: 9, color: SLATE });
       y += 4;
-      const evidence = [
-        `Signed on screen by ${sig.signedName} on ${sig.signedAtDisplay}.`,
-        `SHA-256: ${sig.hash}`,
-        sig.ip ? `IP address: ${sig.ip}` : null,
-        sig.gps ? `GPS: ${sig.gps}` : null,
-      ]
+      const record = (party: string, s: NonNullable<typeof sig>) =>
+        [
+          `${party}: signed on screen by ${s.signedName} on ${s.signedAtDisplay}.`,
+          `SHA-256: ${s.hash}`,
+          s.ip ? `IP address: ${s.ip}` : null,
+          s.gps ? `GPS: ${s.gps}` : null,
+        ]
+          .filter(Boolean)
+          .join('\n');
+      const evidence = [sig ? record('Employee', sig) : null, esig ? record('Employer', esig) : null]
         .filter(Boolean)
-        .join('\n');
+        .join('\n\n');
       paragraph(evidence, { size: 8, color: SLATE });
       y += 14;
     }

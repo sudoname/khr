@@ -39,6 +39,13 @@ export class LoansController {
     return this.loans.sign(id, body);
   }
 
+  // Countersignature for the company: the service rejects the borrower/applicant.
+  @RequirePermission('payroll.approve')
+  @Post(':id/employer-sign')
+  employerSign(@Param('id') id: string, @Body(new ZodPipe(contractSignSchema)) body: ContractSignInput) {
+    return this.loans.employerSign(id, body);
+  }
+
   // Self-or-manage: the service rejects employees reading someone else's agreement.
   @RequirePermission('payroll.read.self')
   @Get(':id/agreement/pdf')

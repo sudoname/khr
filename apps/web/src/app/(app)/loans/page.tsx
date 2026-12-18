@@ -25,6 +25,8 @@ interface Loan {
   rejectionReason: string | null;
   signedAt: string | null;
   signedName: string | null;
+  employerSignedAt: string | null;
+  employerSignedName: string | null;
   repayments: { year: number; month: number; amount: string }[];
   monthlySalary?: string;
   isOwn?: boolean;
@@ -139,9 +141,15 @@ function Application({ account, submit, busy }: {
   );
 }
 
-function LoanRow({ loan, review, sign }: { loan: Loan; review?: (action: Action) => void; sign?: () => void }) {
+function LoanRow({ loan, review, sign, employerSign }: {
+  loan: Loan;
+  review?: (action: Action) => void;
+  sign?: () => void;
+  employerSign?: () => void;
+}) {
   const first = loan.firstPeriod;
-  const awaitingSignature = loan.status === 'APPROVED' && !loan.signedAt;
+  const fullySigned = Boolean(loan.signedAt && loan.employerSignedAt);
+  const awaitingSignature = loan.status === 'APPROVED' && !fullySigned;
   return (
     <article className="space-y-3 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -152,7 +160,7 @@ function LoanRow({ loan, review, sign }: { loan: Loan; review?: (action: Action)
           <div className="text-xs text-slate-500">Applied {new Date(loan.appliedAt).toLocaleDateString('en-GB')}</div>
         </div>
         <Badge tone={loan.status === 'REPAID' ? 'green' : statusTone(loan.status)}>
-          {awaitingSignature ? 'Awaiting signature' : labels[loan.status]}
+          {awaitingSignature ? 'Awaiting signatures' : labels[loan.status]}
         </Badge>
       </div>
       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
@@ -170,9 +178,11 @@ function LoanRow({ loan, review, sign }: { loan: Loan; review?: (action: Action)
       </p>}
       {loan.status !== 'PENDING' && loan.status !== 'REJECTED' && (
         <p className="text-xs text-slate-500">
-          Agreement · {loan.signedAt
+          Agreement · employee: {loan.signedAt
             ? `signed by ${loan.signedName} on ${new Date(loan.signedAt).toLocaleDateString('en-GB')}`
-            : 'not signed yet'} ·{' '}
+            : 'not signed'} · employer: {loan.employerSignedAt
+            ? `signed by ${loan.employerSignedName} on ${new Date(loan.employerSignedAt).toLocaleDateString('en-GB')}`
+            : 'not signed'} ·{' '}
           <a className="font-medium text-brand-700 underline" href={`/api/loans/${loan.id}/agreement/pdf`}>Download PDF</a>
         </p>
       )}
@@ -187,16 +197,23 @@ function LoanRow({ loan, review, sign }: { loan: Loan; review?: (action: Action)
           ))}
         </details>
       )}
-      {sign && awaitingSignature && (
+      {sign && loan.status === 'APPROVED' && !loan.signedAt && (
         <Button onClick={sign}>Review &amp; sign agreement</Button>
       )}
       {review && !loan.isOwn && (loan.status === 'PENDING' || loan.status === 'APPROVED') && (
         <div className="flex flex-wrap items-center gap-2">
           {loan.status === 'PENDING'
             ? <Button onClick={() => review('approve')}>Approve</Button>
-            : loan.signedAt
-              ? <Button onClick={() => review('disburse')}>Record payout</Button>
-              : <span className="text-xs text-slate-500">Payout unlocks once the employee signs the agreement.</span>}
+            : <>
+                {employerSign && !loan.employerSignedAt && <Button onClick={employerSign}>Sign for the company</Button>}
+                {fullySigned
+                  ? <Button onClick={() => review('disburse')}>Record payout</Button>
+                  : <span className="text-xs text-slate-500">
+                      Payout unlocks once {!loan.signedAt && !loan.employerSignedAt
+                        ? 'both the employee and the company sign'
+                        : !loan.signedAt ? 'the employee signs' : 'the company signs'} the agreement.
+                    </span>}
+              </>}
           <Button variant="secondary" onClick={() => review('reject')}>Decline</Button>
         </div>
       )}
@@ -212,7 +229,7 @@ export default function LoansPage() {
   const [loans, setLoans] = useState<Loan[]>([]);
   const [review, setReview] = useState<{ loan: Loan; action: Action } | null>(null);
   const [rate, setRate] = useState('0');
-  const [signing, setSigning] = useState<Loan | null>(null);
+  const [signing, setSigning] = useState<{ loan: Loan; party: 'employee' | 'employer' } | null>(null);
   const [signatureData, setSignatureData] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -267,7 +284,7 @@ export default function LoansPage() {
         navigator.geolocation.getCurrentPosition((p) => resolve(p), () => resolve(null),
           { timeout: 5000, maximumAge: 60_000 });
       });
-      await api.post(`/loans/${signing.id}/sign`, {
+      await api.post(`/loans/${signing.loan.id}/${signing.party === 'employer' ? 'employer-sign' : 'sign'}`, {
         signatureImage: signatureData,
         ...(gps ? {
           latitude: gps.coords.latitude,
@@ -275,9 +292,14 @@ export default function LoansPage() {
           accuracy: Math.min(gps.coords.accuracy, 100_000),
         } : {}),
       });
+      const done = signing.party === 'employer' ? signing.loan.signedAt : signing.loan.employerSignedAt;
       setSigning(null);
       setSignatureData(null);
-      setNotice('Loan agreement signed. HR can now record the payout.');
+      setNotice(done
+        ? 'Agreement fully signed. The payout can now be recorded.'
+        : signing.party === 'employer'
+          ? 'Signed for the company. The employee still needs to sign.'
+          : 'Loan agreement signed. The company still needs to countersign.');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not sign the agreement.');
@@ -306,7 +328,7 @@ export default function LoansPage() {
             <LoanRow key={loan.id} loan={loan} sign={() => {
               setError('');
               setSignatureData(null);
-              setSigning(loan);
+              setSigning({ loan, party: 'employee' });
             }} />)}
           </div>
         </Card>
@@ -319,6 +341,10 @@ export default function LoansPage() {
               setError('');
               setRate(String(Number(loan.interestRate) || 0));
               setReview({ loan, action });
+            } : undefined} employerSign={approve && !loan.isOwn ? () => {
+              setError('');
+              setSignatureData(null);
+              setSigning({ loan, party: 'employer' });
             } : undefined} />)}
           </div>
         </Card>
@@ -363,7 +389,8 @@ export default function LoansPage() {
                   {review.action === 'approve' && (
                     <p className="pt-1 text-xs text-slate-500">
                       Dates assume payout this month; deductions begin the payroll after the recorded payout.
-                      After approval the employee must sign the loan agreement before you can record the payout.
+                      After approval both the employee and the company must sign the loan agreement on screen
+                      before you can record the payout.
                     </p>
                   )}
                 </dl>
@@ -384,26 +411,34 @@ export default function LoansPage() {
         </Modal>
       )}
       {signing && (
-        <Modal title="Sign your loan agreement" onClose={() => { if (!busy) setSigning(null); }}>
+        <Modal
+          title={signing.party === 'employer' ? 'Sign for the company' : 'Sign your loan agreement'}
+          onClose={() => { if (!busy) setSigning(null); }}
+        >
           <form className="space-y-3" onSubmit={submitSign}>
             {error && <Alert kind="error">{error}</Alert>}
             <Alert kind="info">
-              By signing you accept the terms below and authorize the monthly salary deductions. Your signature is
-              recorded with the date, your IP address and — if you allow it — your GPS location, and the agreement
-              is then locked.{' '}
-              <a className="font-medium underline" href={`/api/loans/${signing.id}/agreement/pdf`}>
+              {signing.party === 'employer'
+                ? <>You are countersigning this loan agreement on behalf of the company for{' '}
+                    {signing.loan.employee.firstName} {signing.loan.employee.lastName}. Your signature is recorded
+                    with your name, the date, your IP address and — if you allow it — your GPS location, and is
+                    then locked.</>
+                : <>By signing you accept the terms below and authorize the monthly salary deductions. Your signature is
+                    recorded with the date, your IP address and — if you allow it — your GPS location, and the agreement
+                    is then locked.</>}{' '}
+              <a className="font-medium underline" href={`/api/loans/${signing.loan.id}/agreement/pdf`}>
                 Read the full agreement (PDF)
               </a>{' '}before signing.
             </Alert>
             <dl className="space-y-1.5 rounded-lg bg-slate-50 p-4 text-sm">
               <div className="flex justify-between gap-2"><dt className="text-slate-600">Principal</dt>
-                <dd className="font-medium">{formatNgn(signing.principal)}</dd></div>
+                <dd className="font-medium">{formatNgn(signing.loan.principal)}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-slate-600">Interest</dt>
-                <dd className="font-medium">{Number(signing.interestRate)}% flat</dd></div>
+                <dd className="font-medium">{Number(signing.loan.interestRate)}% flat</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-slate-600">Total repayable</dt>
-                <dd className="font-medium">{formatNgn(signing.totalRepayable)}</dd></div>
+                <dd className="font-medium">{formatNgn(signing.loan.totalRepayable)}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-slate-600">Monthly salary deduction</dt>
-                <dd className="font-medium">{formatNgn(signing.installment)} × {signing.termMonths}</dd></div>
+                <dd className="font-medium">{formatNgn(signing.loan.installment)} × {signing.loan.termMonths}</dd></div>
             </dl>
             <Field label="Draw your signature">
               <SignaturePad onChange={setSignatureData} />
