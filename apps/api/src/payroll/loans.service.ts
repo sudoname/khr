@@ -1,7 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { Prisma } from '@peopleflow/database';
-import type { LoanApplicationInput } from '@peopleflow/types';
+import type { ContractSignInput, LoanApplicationInput } from '@peopleflow/types';
 import { AppContext } from '../context/app-context';
+import { renderContractPdf } from '../contracts/contract-pdf';
+import { nairaWords } from '../contracts/naira-words';
 import { AuditService } from '../infra/audit.service';
 import { PrismaService } from '../infra/prisma.service';
 import { addPeriods, installment, loanCalendar, loanTransaction, remaining, totalRepayable } from './loan-repayments';
@@ -27,6 +30,7 @@ function summary(loan: Loan) {
     installment: installment(total, loan.termMonths),
     status: balance?.lte(0) ? 'REPAID' : loan.status,
     balance, rejectionReason: loan.rejectionReason, firstPeriod: loan.firstPeriod,
+    signedAt: loan.signedAt, signedName: loan.signedName,
     // Expected final deduction, assuming full installments every month.
     lastPeriod: loan.firstPeriod === null ? null : addPeriods(loan.firstPeriod, loan.termMonths - 1),
     disbursedAt: loan.disbursedAt, paymentReference: loan.paymentReference,
@@ -76,13 +80,16 @@ export class LoansService {
     });
     // An earlier year's unpaid balance still counts towards the five-month limit.
     let available = salary.mul(5);
+    // One loan at a time: anything pending, approved or not fully repaid blocks the next one.
+    let active = false;
     for (const loan of loans) {
-      if (loan.id !== excludeId && loan.status !== 'REJECTED') {
-        available = available.sub(remaining(totalRepayable(loan.principal, loan.interestRate), loan.repayments));
-      }
+      if (loan.id === excludeId || loan.status === 'REJECTED') continue;
+      const balance = remaining(totalRepayable(loan.principal, loan.interestRate), loan.repayments);
+      available = available.sub(balance);
+      if (loan.status !== 'DISBURSED' || balance.gt(0)) active = true;
     }
     return {
-      calendar, salary, available: Prisma.Decimal.max(available, 0), loans,
+      calendar, salary, available: Prisma.Decimal.max(available, 0), loans, active,
       applied: loans.some((loan) => loan.applicationYear === calendar.year),
     };
   }
@@ -92,8 +99,8 @@ export class LoansService {
     return loanTransaction(this.prisma, this.ctx.companyId, async (tx) => {
       const info = await this.eligibility(tx, employeeId, new Date());
       return {
-        year: info.calendar.year, applied: info.applied, monthlySalary: info.salary,
-        available: info.available, loans: info.loans.map(summary),
+        year: info.calendar.year, applied: info.applied, active: info.active,
+        monthlySalary: info.salary, available: info.available, loans: info.loans.map(summary),
       };
     });
   }
@@ -116,6 +123,7 @@ export class LoansService {
       const now = new Date();
       const info = await this.eligibility(tx, employeeId, now);
       if (info.applied) throw new ConflictException('You have already applied for a loan this calendar year.');
+      if (info.active) throw new ConflictException('You already have an active loan. It must be fully repaid before you can apply again.');
       if (principal.gt(info.available)) {
         throw new BadRequestException('Amount exceeds the available limit of five monthly salaries less existing commitments.');
       }
@@ -156,6 +164,12 @@ export class LoansService {
         data = { status: 'REJECTED', reviewedById: userId, reviewedAt: now, rejectionReason: decision.reason };
       } else {
         const info = await this.eligibility(tx, loan.employeeId, now, loan.id);
+        if (info.active) {
+          throw new ConflictException('The employee already has another active loan. It must be fully repaid first.');
+        }
+        if (decision.action === 'disburse' && !loan.signedAt) {
+          throw new ConflictException('The employee has not signed the loan agreement yet.');
+        }
         // Terms are fixed at approval: flat interest (default 0%) over the term.
         const rate = decision.action === 'approve' ? new Prisma.Decimal(decision.interestRate) : loan.interestRate;
         const monthly = installment(totalRepayable(loan.principal, rate), loan.termMonths);
@@ -179,5 +193,184 @@ export class LoansService {
       meta: decision.action === 'approve' ? { interestRate: decision.interestRate } : {},
     });
     return updated;
+  }
+
+  /**
+   * On-screen signing of the loan agreement by the borrower themself — not HR.
+   * Date, IP and the tamper-evidence hash are derived server-side; GPS comes
+   * from the browser when the worker grants it. Required before disbursement.
+   */
+  async sign(id: string, input: ContractSignInput) {
+    const employeeId = this.employeeId;
+    const companyId = this.ctx.companyId;
+    const loan = await this.prisma.tenant(companyId).employeeLoan.findFirst({
+      where: { id },
+      include: { employee: { select: { firstName: true, lastName: true } } },
+    });
+    if (!loan) throw new NotFoundException('Loan application not found.');
+    if (loan.employeeId !== employeeId) {
+      throw new ForbiddenException('Only the borrower can sign the loan agreement.');
+    }
+    if (loan.status !== 'APPROVED') {
+      throw new ConflictException('The agreement is signed after approval and before payout.');
+    }
+    if (loan.signedAt) throw new ConflictException('This agreement has already been signed.');
+
+    const signedAt = new Date();
+    const signatureIp = this.ctx.ip ?? null;
+    const signedName = `${loan.employee.firstName} ${loan.employee.lastName}`;
+    // Covers the agreed terms AND the evidence trail: any later change to
+    // either no longer matches the stored hash.
+    const signatureHash = createHash('sha256')
+      .update(JSON.stringify({
+        loanId: loan.id, employeeId: loan.employeeId,
+        principal: loan.principal.toFixed(2), interestRate: loan.interestRate.toFixed(2),
+        termMonths: loan.termMonths,
+        totalRepayable: totalRepayable(loan.principal, loan.interestRate).toFixed(2),
+        signedName, signedAt: signedAt.toISOString(), signatureIp,
+        latitude: input.latitude ?? null, longitude: input.longitude ?? null,
+        signatureImage: input.signatureImage,
+      }))
+      .digest('hex');
+
+    const signed = await this.prisma.tenant(companyId).employeeLoan.update({
+      where: { id, companyId, status: 'APPROVED', signedAt: null },
+      data: {
+        signedAt, signedName, signatureImage: input.signatureImage, signatureHash, signatureIp,
+        signatureLat: input.latitude ?? null, signatureLng: input.longitude ?? null,
+        signatureAccuracy: input.accuracy ?? null,
+      },
+      select: { id: true, status: true, signedAt: true },
+    });
+    await this.audit.log('loan.signed', {
+      entity: 'EmployeeLoan', entityId: id,
+      meta: {
+        signatureHash, ip: signatureIp,
+        latitude: input.latitude ?? null, longitude: input.longitude ?? null, accuracy: input.accuracy ?? null,
+      },
+    });
+    return signed;
+  }
+
+  /** The agreement PDF: fixed terms after approval, plus the signature record once signed. */
+  async agreementPdf(id: string) {
+    const companyId = this.ctx.companyId;
+    const loan = await this.prisma.tenant(companyId).employeeLoan.findFirst({
+      where: { id },
+      include: { employee: { include: { location: true } } },
+    });
+    if (!loan) throw new NotFoundException('Loan application not found.');
+    if (!this.ctx.can('payroll.manage') && loan.employeeId !== this.ctx.employeeIdOrNull) {
+      throw new ForbiddenException('You can only view your own loan agreement.');
+    }
+    if (loan.status === 'PENDING' || loan.status === 'REJECTED') {
+      throw new ConflictException('The agreement is generated once the loan is approved.');
+    }
+
+    const [company, fallbackLocation] = await Promise.all([
+      this.prisma.company.findUniqueOrThrow({
+        where: { id: companyId },
+        select: { name: true, rcNumber: true },
+      }),
+      loan.employee.location
+        ? Promise.resolve(null)
+        : this.prisma.tenant(companyId).location.findFirst({ orderBy: { createdAt: 'asc' } }),
+    ]);
+    const loc = loan.employee.location ?? fallbackLocation;
+    const joinAddress = (parts: Array<string | null | undefined>) => parts.filter(Boolean).join(', ') || null;
+    const longDate = (d: Date) =>
+      d.toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const naira = (d: Prisma.Decimal) =>
+      `\u20a6${Number(d).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+    const employeeName = `${loan.employee.firstName} ${loan.employee.lastName}`;
+    const total = totalRepayable(loan.principal, loan.interestRate);
+    const monthly = installment(total, loan.termMonths);
+    const rate = `${Number(loan.interestRate)}%`;
+    const months = `${loan.termMonths} ${loan.termMonths === 1 ? 'month' : 'months'}`;
+
+    const buffer = await renderContractPdf({
+      companyName: company.name,
+      rcNumber: company.rcNumber,
+      companyAddress: joinAddress([loc?.addressLine1, loc?.city, loc?.state]),
+      title: 'Employee Loan Agreement',
+      roleTitle: `${employeeName} · ${loan.employee.employeeNo}`,
+      employeeName,
+      employeeNo: loan.employee.employeeNo,
+      employeeAddress: null,
+      startDate: '',
+      particulars: [
+        { label: 'Lender', value: company.name },
+        { label: 'RC Number', value: company.rcNumber },
+        { label: 'Registered Address', value: joinAddress([loc?.addressLine1, loc?.city, loc?.state]) },
+        { label: 'Borrower', value: employeeName },
+        { label: 'Employee No', value: loan.employee.employeeNo },
+        {
+          label: 'Borrower Address',
+          value: joinAddress([
+            loan.employee.addressLine1, loan.employee.city, loan.employee.state, loan.employee.country,
+          ]),
+        },
+        { label: 'Principal', value: `${naira(loan.principal)} (${nairaWords(loan.principal.toFixed(2))})` },
+        { label: 'Interest', value: `${rate} flat over the whole term` },
+        { label: 'Total Repayable', value: naira(total) },
+        { label: 'Monthly Deduction', value: `${naira(monthly)} × ${months}` },
+        { label: 'Agreement Date', value: longDate(loan.reviewedAt ?? loan.appliedAt) },
+      ],
+      clauses: [
+        {
+          heading: 'Loan',
+          body: `The Company agrees to grant the Employee a staff loan of ${nairaWords(loan.principal.toFixed(2))} (${naira(loan.principal)}), repayable through salary deductions on the terms set out in this agreement.`,
+        },
+        {
+          heading: 'Interest',
+          body: `Flat, non-compounding interest of ${rate} applies once over the whole term, giving a total repayable amount of ${naira(total)}. No further interest or charges accrue.`,
+        },
+        {
+          heading: 'Repayment by Salary Deduction',
+          body: `The loan is repaid over ${months} in consecutive monthly deductions of ${naira(monthly)} from the Employee's net salary, commencing with the first payroll following disbursement. Each deduction is limited to the remaining balance and the available net pay for that month; any shortfall carries forward and may extend the term. The final deduction is capped at the remaining balance.`,
+        },
+        {
+          heading: 'Authorisation',
+          body: 'The Employee irrevocably authorises the Company to deduct the amounts described above from their salary until the loan is fully repaid.',
+        },
+        {
+          heading: 'Early Repayment',
+          body: 'The Employee may repay the outstanding balance in part or in full at any time without penalty. Deductions stop once the balance reaches zero.',
+        },
+        {
+          heading: 'End of Employment',
+          body: 'If the Employee\u2019s employment ends for any reason before full repayment, the outstanding balance becomes immediately due. The Company may set it off against final salary and any other entitlements, and any remainder is payable by the Employee within thirty (30) days.',
+        },
+        {
+          heading: 'One Loan at a Time',
+          body: 'Only one staff loan may be active at any time, and no more than one application may be made per calendar year. A further loan requires this loan to be fully repaid.',
+        },
+        {
+          heading: 'Governing Law',
+          body: 'This agreement is governed by the laws of the Federal Republic of Nigeria.',
+        },
+      ],
+      signature:
+        loan.signedAt && loan.signatureImage && loan.signatureHash
+          ? {
+              image: loan.signatureImage,
+              signedName: loan.signedName ?? employeeName,
+              signedAtDisplay: `${longDate(loan.signedAt)}, ${loan.signedAt.toISOString().slice(11, 16)} UTC`,
+              hash: loan.signatureHash,
+              ip: loan.signatureIp,
+              gps:
+                loan.signatureLat != null && loan.signatureLng != null
+                  ? `${Number(loan.signatureLat).toFixed(6)}, ${Number(loan.signatureLng).toFixed(6)}${
+                      loan.signatureAccuracy != null
+                        ? ` (\u00b1${Math.round(Number(loan.signatureAccuracy))}m)`
+                        : ''
+                    }`
+                  : null,
+            }
+          : undefined,
+    });
+    await this.audit.log('loan.agreement_downloaded', { entity: 'EmployeeLoan', entityId: id });
+    return { buffer, filename: `loan-agreement-${loan.employee.employeeNo}.pdf` };
   }
 }

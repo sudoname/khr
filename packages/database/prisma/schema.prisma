@@ -675,6 +675,16 @@ model EmployeeLoan {
   firstPeriod      Int?            // YYYYMM, first eligible payroll after disbursement
   repayments       LoanRepayment[]
 
+  // Loan agreement signature: required after approval, before payout.
+  signedAt          DateTime?
+  signedName        String?
+  signatureImage    String? // PNG data URL captured from the signature pad
+  signatureHash     String? // SHA-256 over the loan terms + signature image + metadata
+  signatureIp       String?
+  signatureLat      Decimal?  @db.Decimal(9, 6)
+  signatureLng      Decimal?  @db.Decimal(9, 6)
+  signatureAccuracy Decimal?  @db.Decimal(8, 2) // metres, from the browser
+
   @@unique([companyId, employeeId, applicationYear])
   @@index([companyId, status, firstPeriod])
 }

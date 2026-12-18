@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import {
-  loanApplicationSchema, loanApprovalSchema, loanDisbursementSchema, loanRejectionSchema,
-  type LoanApplicationInput, type LoanApprovalInput,
+  contractSignSchema, loanApplicationSchema, loanApprovalSchema, loanDisbursementSchema, loanRejectionSchema,
+  type ContractSignInput, type LoanApplicationInput, type LoanApprovalInput,
 } from '@peopleflow/types';
 import { RequirePermission } from '../common/decorators';
 import { ZodPipe } from '../common/zod.pipe';
@@ -29,6 +30,23 @@ export class LoansController {
   @Get()
   list() {
     return this.loans.list();
+  }
+
+  // Borrower-only: the service rejects anyone but the loan's employee.
+  @RequirePermission('payroll.read.self')
+  @Post(':id/sign')
+  sign(@Param('id') id: string, @Body(new ZodPipe(contractSignSchema)) body: ContractSignInput) {
+    return this.loans.sign(id, body);
+  }
+
+  // Self-or-manage: the service rejects employees reading someone else's agreement.
+  @RequirePermission('payroll.read.self')
+  @Get(':id/agreement/pdf')
+  async agreement(@Param('id') id: string, @Res() res: Response) {
+    const { buffer, filename } = await this.loans.agreementPdf(id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   }
 
   @RequirePermission('payroll.approve')

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { MAX_LOAN_MONTHS } from '@peopleflow/types';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
+import { SignaturePad } from '@/components/signature-pad';
 import { Alert, Badge, Button, Card, Empty, Field, Input, Modal, Select, Spinner, statusTone } from '@/components/ui';
 import { formatNgn, MONTHS } from '../payroll/format';
 
@@ -22,6 +23,8 @@ interface Loan {
   balance: string | null;
   paymentReference: string | null;
   rejectionReason: string | null;
+  signedAt: string | null;
+  signedName: string | null;
   repayments: { year: number; month: number; amount: string }[];
   monthlySalary?: string;
   isOwn?: boolean;
@@ -30,6 +33,7 @@ interface Loan {
 interface Account {
   year: number;
   applied: boolean;
+  active: boolean;
   monthlySalary: string;
   available: string;
   loans: Loan[];
@@ -67,6 +71,12 @@ function Application({ account, submit, busy }: {
   const monthly = Math.ceil(kobo / months) / 100;
   const overLimit = Number(amount) > Number(account.available);
   const tooShort = monthly > Number(account.monthlySalary);
+  if (account.active) {
+    return <Alert kind="info">
+      You have an active loan. One loan at a time: you can apply again once it is fully repaid
+      {account.applied ? `, from January ${account.year + 1}` : ''}.
+    </Alert>;
+  }
   if (account.applied) {
     return <Alert kind="info">You’ve used your {account.year} application. You can apply again in January {account.year + 1}.</Alert>;
   }
@@ -129,8 +139,9 @@ function Application({ account, submit, busy }: {
   );
 }
 
-function LoanRow({ loan, review }: { loan: Loan; review?: (action: Action) => void }) {
+function LoanRow({ loan, review, sign }: { loan: Loan; review?: (action: Action) => void; sign?: () => void }) {
   const first = loan.firstPeriod;
+  const awaitingSignature = loan.status === 'APPROVED' && !loan.signedAt;
   return (
     <article className="space-y-3 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -140,7 +151,9 @@ function LoanRow({ loan, review }: { loan: Loan; review?: (action: Action) => vo
           </h3>}
           <div className="text-xs text-slate-500">Applied {new Date(loan.appliedAt).toLocaleDateString('en-GB')}</div>
         </div>
-        <Badge tone={loan.status === 'REPAID' ? 'green' : statusTone(loan.status)}>{labels[loan.status]}</Badge>
+        <Badge tone={loan.status === 'REPAID' ? 'green' : statusTone(loan.status)}>
+          {awaitingSignature ? 'Awaiting signature' : labels[loan.status]}
+        </Badge>
       </div>
       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
         <div><dt className="text-xs text-slate-500">Principal</dt><dd className="font-semibold">{formatNgn(loan.principal)}</dd></div>
@@ -155,6 +168,14 @@ function LoanRow({ loan, review }: { loan: Loan; review?: (action: Action) => vo
         Deductions · {periodLabel(first)}{loan.lastPeriod ? ` to ${periodLabel(loan.lastPeriod)} (expected)` : ''} ·
         Payout reference {loan.paymentReference}
       </p>}
+      {loan.status !== 'PENDING' && loan.status !== 'REJECTED' && (
+        <p className="text-xs text-slate-500">
+          Agreement · {loan.signedAt
+            ? `signed by ${loan.signedName} on ${new Date(loan.signedAt).toLocaleDateString('en-GB')}`
+            : 'not signed yet'} ·{' '}
+          <a className="font-medium text-brand-700 underline" href={`/api/loans/${loan.id}/agreement/pdf`}>Download PDF</a>
+        </p>
+      )}
       {loan.rejectionReason && <p className="break-words text-sm text-red-700">{loan.rejectionReason}</p>}
       {loan.repayments.length > 0 && (
         <details className="text-sm">
@@ -166,11 +187,16 @@ function LoanRow({ loan, review }: { loan: Loan; review?: (action: Action) => vo
           ))}
         </details>
       )}
+      {sign && awaitingSignature && (
+        <Button onClick={sign}>Review &amp; sign agreement</Button>
+      )}
       {review && !loan.isOwn && (loan.status === 'PENDING' || loan.status === 'APPROVED') && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {loan.status === 'PENDING'
             ? <Button onClick={() => review('approve')}>Approve</Button>
-            : <Button onClick={() => review('disburse')}>Record payout</Button>}
+            : loan.signedAt
+              ? <Button onClick={() => review('disburse')}>Record payout</Button>
+              : <span className="text-xs text-slate-500">Payout unlocks once the employee signs the agreement.</span>}
           <Button variant="secondary" onClick={() => review('reject')}>Decline</Button>
         </div>
       )}
@@ -186,6 +212,8 @@ export default function LoansPage() {
   const [loans, setLoans] = useState<Loan[]>([]);
   const [review, setReview] = useState<{ loan: Loan; action: Action } | null>(null);
   const [rate, setRate] = useState('0');
+  const [signing, setSigning] = useState<Loan | null>(null);
+  const [signatureData, setSignatureData] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -226,23 +254,61 @@ export default function LoansPage() {
     }
   }
 
+  async function submitSign(event: React.FormEvent) {
+    event.preventDefault();
+    if (!signing || !signatureData) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      // GPS is best-effort evidence: ask once, give up quietly after 5s or on denial.
+      const gps = await new Promise<GeolocationPosition | null>((resolve) => {
+        if (!navigator.geolocation) return resolve(null);
+        navigator.geolocation.getCurrentPosition((p) => resolve(p), () => resolve(null),
+          { timeout: 5000, maximumAge: 60_000 });
+      });
+      await api.post(`/loans/${signing.id}/sign`, {
+        signatureImage: signatureData,
+        ...(gps ? {
+          latitude: gps.coords.latitude,
+          longitude: gps.coords.longitude,
+          accuracy: Math.min(gps.coords.accuracy, 100_000),
+        } : {}),
+      });
+      setSigning(null);
+      setSignatureData(null);
+      setNotice('Loan agreement signed. HR can now record the payout.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not sign the agreement.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loading) return <Spinner />;
   return (
     <div className="max-w-4xl space-y-5">
       <div>
         <h1 className="text-xl font-semibold">Employee loans</h1>
         <p className="text-sm text-slate-500">
-          Interest-free by default (rate set at approval) · One application per calendar year · Up to five months of gross salary, less existing loan commitments
+          Interest-free by default (rate set at approval) · One loan at a time, one application per calendar year · Up to five months of gross salary
         </p>
       </div>
-      {error && !review && <Alert kind="error">{error} <button className="underline" onClick={() => void load()}>Refresh</button></Alert>}
+      {error && !review && !signing && <Alert kind="error">{error} <button className="underline" onClick={() => void load()}>Refresh</button></Alert>}
       {notice && <Alert kind="success">{notice}</Alert>}
       {account && <Application account={account} busy={busy}
         submit={(data) => void save('/loans', data, 'Loan application submitted for review.')} />}
       {!account && !manage && !error && <Alert kind="info">Ask HR to link your employee profile before applying.</Alert>}
       {account && account.loans.length > 0 && (
         <Card title="My applications">
-          <div className="divide-y">{account.loans.map((loan) => <LoanRow key={loan.id} loan={loan} />)}</div>
+          <div className="divide-y">{account.loans.map((loan) =>
+            <LoanRow key={loan.id} loan={loan} sign={() => {
+              setError('');
+              setSignatureData(null);
+              setSigning(loan);
+            }} />)}
+          </div>
         </Card>
       )}
       {manage && (
@@ -297,6 +363,7 @@ export default function LoansPage() {
                   {review.action === 'approve' && (
                     <p className="pt-1 text-xs text-slate-500">
                       Dates assume payout this month; deductions begin the payroll after the recorded payout.
+                      After approval the employee must sign the loan agreement before you can record the payout.
                     </p>
                   )}
                 </dl>
@@ -312,6 +379,38 @@ export default function LoansPage() {
             <div className="flex gap-2">
               <Button type="submit" disabled={busy}>{actions[review.action]}</Button>
               <Button type="button" variant="secondary" disabled={busy} onClick={() => setReview(null)}>Cancel</Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {signing && (
+        <Modal title="Sign your loan agreement" onClose={() => { if (!busy) setSigning(null); }}>
+          <form className="space-y-3" onSubmit={submitSign}>
+            {error && <Alert kind="error">{error}</Alert>}
+            <Alert kind="info">
+              By signing you accept the terms below and authorize the monthly salary deductions. Your signature is
+              recorded with the date, your IP address and — if you allow it — your GPS location, and the agreement
+              is then locked.{' '}
+              <a className="font-medium underline" href={`/api/loans/${signing.id}/agreement/pdf`}>
+                Read the full agreement (PDF)
+              </a>{' '}before signing.
+            </Alert>
+            <dl className="space-y-1.5 rounded-lg bg-slate-50 p-4 text-sm">
+              <div className="flex justify-between gap-2"><dt className="text-slate-600">Principal</dt>
+                <dd className="font-medium">{formatNgn(signing.principal)}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-slate-600">Interest</dt>
+                <dd className="font-medium">{Number(signing.interestRate)}% flat</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-slate-600">Total repayable</dt>
+                <dd className="font-medium">{formatNgn(signing.totalRepayable)}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-slate-600">Monthly salary deduction</dt>
+                <dd className="font-medium">{formatNgn(signing.installment)} × {signing.termMonths}</dd></div>
+            </dl>
+            <Field label="Draw your signature">
+              <SignaturePad onChange={setSignatureData} />
+            </Field>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => setSigning(null)}>Cancel</Button>
+              <Button type="submit" disabled={busy || !signatureData}>{busy ? 'Signing…' : 'Sign agreement'}</Button>
             </div>
           </form>
         </Modal>

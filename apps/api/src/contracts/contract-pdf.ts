@@ -17,6 +17,8 @@ export interface ContractPdfData {
   employeeNo: string;
   employeeAddress: string | null;
   startDate: string; // display-formatted, e.g. "5 January 2026"
+  /** Replaces the default employment particulars table (e.g. loan agreements). */
+  particulars?: { label: string; value: string | null }[];
   clauses: { heading: string; body: string }[];
   /** Present once the employee has signed on-screen. */
   signature?: {
@@ -126,14 +128,17 @@ export function renderContractPdf(data: ContractPdfData): Promise<Buffer> {
       hr();
     };
     hr();
-    row('Employer', data.companyName);
-    row('RC Number', data.rcNumber);
-    row('Registered Address', data.companyAddress);
-    row('Employee', data.employeeName);
-    row('Employee No', data.employeeNo);
-    row('Employee Address', data.employeeAddress);
-    row('Position', data.roleTitle);
-    row('Commencement Date', data.startDate);
+    const particulars = data.particulars ?? [
+      { label: 'Employer', value: data.companyName },
+      { label: 'RC Number', value: data.rcNumber },
+      { label: 'Registered Address', value: data.companyAddress },
+      { label: 'Employee', value: data.employeeName },
+      { label: 'Employee No', value: data.employeeNo },
+      { label: 'Employee Address', value: data.employeeAddress },
+      { label: 'Position', value: data.roleTitle },
+      { label: 'Commencement Date', value: data.startDate },
+    ];
+    for (const p of particulars) row(p.label, p.value);
     y += 20;
 
     // ── Numbered clauses ─────────────────────────────────────────────────
@@ -149,7 +154,7 @@ export function renderContractPdf(data: ContractPdfData): Promise<Buffer> {
     ensureSpace(240);
     y += 6;
     paragraph(
-      'IN WITNESS WHEREOF the parties have executed this contract of employment on the dates written below.',
+      `IN WITNESS WHEREOF the parties have executed this ${data.title.toLowerCase()} on the dates written below.`,
       { font: 'Helvetica-Oblique', size: 10, color: SLATE },
     );
     y += 24;
