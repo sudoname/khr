@@ -97,7 +97,11 @@ export class CompaniesService {
             id: true,
             employeeNo: true,
             jobTitle: true,
-            contract: { select: { signedAt: true } },
+            contracts: {
+              select: { signedAt: true },
+              orderBy: { createdAt: 'desc' as const },
+              take: 1,
+            },
           },
         },
       },
@@ -112,9 +116,9 @@ export class CompaniesService {
             id: m.employee.id,
             employeeNo: m.employee.employeeNo,
             jobTitle: m.employee.jobTitle,
-            // 'SIGNED' | 'UNSIGNED' | 'NONE' — whether their employment contract was signed on-screen
-            contractStatus: m.employee.contract
-              ? m.employee.contract.signedAt
+            // 'SIGNED' | 'UNSIGNED' | 'NONE' — whether their latest employment contract was signed on-screen
+            contractStatus: m.employee.contracts[0]
+              ? m.employee.contracts[0].signedAt
                 ? 'SIGNED'
                 : 'UNSIGNED'
               : 'NONE',

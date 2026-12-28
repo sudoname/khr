@@ -364,7 +364,7 @@ model Employee {
   goals             Goal[]
   performanceReviews PerformanceReview[]
   courseEnrollments CourseEnrollment[]
-  contract          EmploymentContract?
+  contracts         EmploymentContract[]
   bonusAwards       BonusAward[]
   loans             EmployeeLoan[]
 
@@ -1027,11 +1027,14 @@ model ContractTemplate {
 
 /// A generated contract instance: placeholders are resolved at creation time
 /// and the final clause text lives on the employee record, editable until the
-/// PDF is issued. One per employee (re-issue = delete + regenerate or edit).
+/// PDF is issued. An employee can have several contracts over time (renewals);
+/// the latest one is the current contract. Only one unsigned draft may exist
+/// at a time — a renewal can only be generated once the previous contract is
+/// signed, and signed contracts are kept as immutable history.
 model EmploymentContract {
   id          String   @id @default(cuid())
   companyId   String
-  employeeId  String   @unique
+  employeeId  String
   employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   title       String
   roleTitle   String
@@ -1053,6 +1056,7 @@ model EmploymentContract {
   signatureAccuracy Decimal?  @db.Decimal(8, 2) // metres, from the browser
 
   @@index([companyId])
+  @@index([employeeId])
 }
 
 // ─────────────────────────── Performance ───────────────────────────

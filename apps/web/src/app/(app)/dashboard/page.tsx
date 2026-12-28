@@ -17,7 +17,7 @@ import {
 } from 'recharts';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { Badge, Card, Empty, Spinner } from '@/components/ui';
+import { Badge, Button, Card, Empty, Modal, Spinner } from '@/components/ui';
 
 interface Balance {
   leaveTypeId: string;
@@ -39,6 +39,19 @@ interface BonusAward {
   score: number | null;
   note: string | null;
   awardedAt: string;
+}
+
+/** Latest employment contract for the signed-in employee (GET /contracts/employee/:id). */
+interface MyContract {
+  id: string;
+  title: string;
+  signedAt: string | null;
+  compensation: {
+    baseSalary: string;
+    currency: string;
+    payFrequency: string;
+    effectiveDate: string;
+  } | null;
 }
 
 interface StatsOverview {
@@ -97,8 +110,13 @@ export default function DashboardPage() {
   const [today, setToday] = useState<TodayAttendance | null>(null);
   const [stats, setStats] = useState<StatsOverview | null>(null);
   const [logoOk, setLogoOk] = useState(true);
+  // When the employee's latest contract is awaiting their signature (e.g. a
+  // salary-review renewal), greet them with a popup on login.
+  const [pendingContract, setPendingContract] = useState<MyContract | null>(null);
+  const [contractPopup, setContractPopup] = useState(false);
 
   const isEmployee = !!me?.employee;
+  const myEmployeeId = me?.employee?.id ?? null;
 
   useEffect(() => {
     api.get<StatsOverview>('/stats/overview').then(setStats).catch(() => null);
@@ -111,7 +129,18 @@ export default function DashboardPage() {
     if (isEmployee && can('attendance.clock.self')) {
       api.get<TodayAttendance>('/attendance/today').then(setToday).catch(() => null);
     }
-  }, [isEmployee, can]);
+    if (myEmployeeId) {
+      api
+        .get<MyContract>(`/contracts/employee/${myEmployeeId}`)
+        .then((c) => {
+          if (!c.signedAt) {
+            setPendingContract(c);
+            setContractPopup(true);
+          }
+        })
+        .catch(() => null); // 404 = no contract issued
+    }
+  }, [isEmployee, myEmployeeId, can]);
 
   const companyName = me?.companies.find((c) => c.id === me.activeCompanyId)?.name ?? me?.companies[0]?.name;
 
@@ -316,6 +345,59 @@ export default function DashboardPage() {
           </Card>
         )}
       </div>
+
+      {contractPopup && pendingContract && myEmployeeId && (
+        <Modal title="Thank you for a great year" onClose={() => setContractPopup(false)}>
+          {(() => {
+            const comp = pendingContract.compensation;
+            const effective = comp ? new Date(comp.effectiveDate) : null;
+            const newYear = effective ? effective.getUTCFullYear() : new Date().getFullYear() + 1;
+            const freq =
+              comp?.payFrequency === 'MONTHLY'
+                ? ' per month'
+                : comp?.payFrequency === 'ANNUAL'
+                  ? ' per annum'
+                  : '';
+            return (
+              <div className="space-y-4 text-sm">
+                <p>
+                  Good job on the work you did in <strong>{newYear - 1}</strong> — thank you for your
+                  contribution.
+                </p>
+                {comp && effective && (
+                  <p>
+                    Your {newYear} salary is now{' '}
+                    <strong className="text-base">
+                      {comp.currency === 'NGN' ? '₦' : `${comp.currency} `}
+                      {Number(comp.baseSalary).toLocaleString('en-NG')}
+                    </strong>
+                    {freq}, effective{' '}
+                    {effective.toLocaleDateString('en-NG', {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric',
+                      timeZone: 'UTC',
+                    })}
+                    .
+                  </p>
+                )}
+                <p>
+                  A new employment contract reflecting this has been issued to you. Please go ahead and
+                  re-sign your contract on your profile.
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <Button variant="secondary" onClick={() => setContractPopup(false)}>
+                    Later
+                  </Button>
+                  <Link href={`/people/${myEmployeeId}`}>
+                    <Button>Review &amp; sign my contract</Button>
+                  </Link>
+                </div>
+              </div>
+            );
+          })()}
+        </Modal>
+      )}
     </div>
   );
 }

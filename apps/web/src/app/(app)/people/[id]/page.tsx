@@ -627,10 +627,17 @@ export default function EmployeeProfilePage() {
                       Delete
                     </Button>
                   )}
+                  {can('document.manage') && contract.signedAt && (
+                    <Button variant="secondary" disabled={contractBusy} onClick={() => void generateContract()}>
+                      {contractBusy ? 'Generating…' : 'Generate renewal'}
+                    </Button>
+                  )}
                 </div>
                 {contract.signedAt && (
                   <p className="text-xs text-slate-400">
-                    Signed contracts are locked: they can no longer be edited or deleted.
+                    Signed contracts are locked: they can no longer be edited or deleted. A renewal
+                    generates a fresh contract from the template (with current salary) for the employee
+                    to sign; the signed one is kept as history.
                   </p>
                 )}
               </div>

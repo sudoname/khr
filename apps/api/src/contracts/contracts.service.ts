@@ -83,16 +83,33 @@ export class ContractsService {
       throw new ForbiddenException('You can only view your own contract');
   }
 
+  /**
+   * Returns the employee's latest contract (renewals supersede older ones),
+   * together with their current compensation so the UI can show the salary
+   * that the contract was generated from.
+   */
   async getForEmployee(employeeId: string) {
     this.assertCanRead(employeeId);
-    const contract = await this.db.employmentContract.findUnique({
-      where: { employeeId },
-    });
+    const [contract, compensation] = await Promise.all([
+      this.db.employmentContract.findFirst({
+        where: { employeeId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.db.compensation.findFirst({
+        where: { employeeId },
+        orderBy: [{ effectiveDate: 'desc' }, { createdAt: 'desc' }],
+        select: { baseSalary: true, currency: true, payFrequency: true, effectiveDate: true },
+      }),
+    ]);
     if (!contract) throw new NotFoundException('No contract has been generated for this employee');
-    return contract;
+    return { ...contract, compensation };
   }
 
-  /** Generates a contract from the company template with placeholders resolved. */
+  /**
+   * Generates a contract from the company template with placeholders resolved.
+   * A renewal may be generated over a signed contract (the signed one stays as
+   * history); only one unsigned draft can exist at a time.
+   */
   async createForEmployee(employeeId: string) {
     const employee = await this.db.employee.findFirst({
       where: { id: employeeId, deletedAt: null },
@@ -100,9 +117,16 @@ export class ContractsService {
     });
     if (!employee) throw new NotFoundException('Employee not found');
 
-    const existing = await this.db.employmentContract.findUnique({ where: { employeeId } });
-    if (existing)
-      throw new ConflictException('A contract already exists for this employee — edit or delete it first');
+    const latest = await this.db.employmentContract.findFirst({
+      where: { employeeId },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, signedAt: true },
+    });
+    if (latest && !latest.signedAt)
+      throw new ConflictException(
+        'An unsigned contract already exists for this employee — edit or delete it first',
+      );
+    const isRenewal = !!latest;
 
     const [company, compensation, fallbackLocation, template] = await Promise.all([
       this.prisma.company.findUniqueOrThrow({
@@ -165,7 +189,7 @@ export class ContractsService {
     await this.audit.log('contract.created', {
       entity: 'EmploymentContract',
       entityId: contract.id,
-      meta: { employeeId, employeeName },
+      meta: { employeeId, employeeName, renewal: isRenewal, supersedes: latest?.id ?? null },
     });
     return contract;
   }
