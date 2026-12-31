@@ -69,6 +69,7 @@ export const DEFAULT_CONTRACT_TITLE = 'Contract of Employment';
 export const HOUSING_CLAUSE: ContractClause = {
   heading: 'House Rules and Responsibilities',
   body: [
+    'The Company will provide temporary housing for workers only.',
     '1. Management: Keep the house clean, orderly and well-maintained.',
     '2. Expenses: The Company will not pay for the generator, furniture, internet, painting or electricity.',
     '3. Occupancy: The house is strictly for farm supervisors and managers.',
