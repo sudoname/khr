@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import {
   DEFAULT_CONTRACT_CLAUSES,
   DEFAULT_CONTRACT_TITLE,
+  HOUSING_CLAUSE,
   type ContractClause,
   type ContractSignInput,
   type ContractTemplateUpdateInput,
@@ -176,13 +177,22 @@ export class ContractsService {
     // in the editable draft instead of silently vanishing.
     const resolve = (s: string) => s.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
 
+    const clauses = template.clauses.map((c) => ({ heading: resolve(c.heading), body: resolve(c.body) }));
+    // Staff-house occupants get the house rules in their contract: every
+    // supervisor/manager, plus anyone flagged as living on-site. Inserted
+    // before the closing acceptance clause; the draft stays editable
+    // before signing.
+    if (employee.livesOnsite || /\b(supervisor|manager)\b/i.test(employee.jobTitle)) {
+      clauses.splice(Math.max(clauses.length - 1, 0), 0, { ...HOUSING_CLAUSE });
+    }
+
     const contract = await this.db.employmentContract.create({
       data: {
         companyId: this.ctx.companyId,
         employeeId,
         title: template.title,
         roleTitle: employee.jobTitle,
-        clauses: template.clauses.map((c) => ({ heading: resolve(c.heading), body: resolve(c.body) })),
+        clauses,
         createdById: this.ctx.userIdOrNull,
       },
     });

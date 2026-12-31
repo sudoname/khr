@@ -62,6 +62,27 @@ export type ContractSignInput = z.infer<typeof contractSignSchema>;
 export const DEFAULT_CONTRACT_TITLE = 'Contract of Employment';
 
 /**
+ * Added automatically to generated contracts for staff-house occupants:
+ * employees whose job title includes "Supervisor" or "Manager", plus anyone
+ * flagged as living on-site. Inserted before the final acceptance clause.
+ */
+export const HOUSING_CLAUSE: ContractClause = {
+  heading: 'House Rules and Responsibilities',
+  body: [
+    '1. Management: Keep the house clean, orderly and well-maintained.',
+    '2. Expenses: The Company will not pay for the generator, furniture, internet, painting or electricity.',
+    '3. Occupancy: The house is strictly for farm supervisors and managers.',
+    '4. Separation: General field workers and labourers are not allowed to live in the house.',
+    '5. Job Loss: Anyone who loses their job must vacate within three (3) days, subject to applicable laws.',
+    '6. House Leads: Adewale Ojo and Adeseun (Damola) Eniola are in charge of the house. The Director has the final say on all matters concerning the house.',
+    '7. Discipline: The house leads have the authority to enforce the rules and address violations through proper legal procedures.',
+    '8. Reporting: The house leads shall keep the Company informed of everything happening in the house.',
+    '9. Accountability: The house leads are responsible for maintaining order and ensuring everyone follows the rules; all occupants must follow the house rules and the lawful instructions of the house leads.',
+    'These rules must be strictly enforced.',
+  ].join('\n\n'),
+};
+
+/**
  * Default clause set modeled on a standard Nigerian contract of employment.
  * Companies customise this once in Settings; each generated contract starts
  * from the (placeholder-resolved) company template and remains editable per
