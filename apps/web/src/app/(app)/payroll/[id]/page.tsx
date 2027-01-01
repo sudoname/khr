@@ -29,6 +29,7 @@ interface Payslip {
   loanDeduction: string;
   adjustmentNote: string | null;
   netPay: string;
+  statutoryInformational: boolean;
 }
 
 interface RunDetail {
@@ -231,6 +232,13 @@ export default function PayrollRunPage() {
 
       {error && <Alert kind="error">{error}</Alert>}
       {notice && <Alert kind="success">{notice}</Alert>}
+
+      {run.payslips[0]?.statutoryInformational && (
+        <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-600">
+          Statutory amounts (PAYE, pension, NHF, NHIS) on this run are informational — they are shown on
+          payslips but not withheld. Net pay is the full salary less any one-off deductions and loan repayments.
+        </p>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {[

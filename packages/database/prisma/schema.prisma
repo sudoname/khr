@@ -627,6 +627,12 @@ model PayrollSettings {
   itfEnabled   Boolean @default(false)
   itfPercent   Decimal @db.Decimal(5, 2) @default(1)
 
+  /// Informational statutory mode: PAYE / pension / NHF / NHIS amounts are
+  /// computed and shown on payslips, but NOT withheld — net pay stays the
+  /// full salary (the components are paid out in cash with it). Bank
+  /// transfers are unchanged; only presentation and reporting differ.
+  statutoryInformational Boolean @default(false)
+
   /// Tax-rule validation gate: finalization (approve / mark-paid) is blocked
   /// until an authorized approver has attested the engine version applicable
   /// to the run's period.
@@ -801,6 +807,9 @@ model Payslip {
   itf             Decimal @db.Decimal(18, 2) @default(0)
   taxRegime       String?
   currency        String  @default("NGN")
+  /// Snapshot of PayrollSettings.statutoryInformational at compute time:
+  /// when true, PAYE/pension/NHF/NHIS above were shown but not withheld.
+  statutoryInformational Boolean @default(false)
 
   createdAt DateTime @default(now())
 

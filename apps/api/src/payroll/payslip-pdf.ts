@@ -26,6 +26,11 @@ export interface PayslipPdfData {
   currency: string;
   earnings: PayslipPdfLine[];
   deductions: PayslipPdfLine[];
+  /**
+   * Informational statutory components (PAYE, pension, NHF, NHIS) that are
+   * shown for transparency but NOT withheld — net pay includes them.
+   */
+  informational?: PayslipPdfLine[];
   employerContributions: PayslipPdfLine[];
   net: PayslipPdfLine;
 }
@@ -154,6 +159,7 @@ export function renderPayslipPdf(data: PayslipPdfData): Promise<Buffer> {
     hr();
     y += 12;
 
+    section('STATUTORY COMPONENTS (included in net pay — not withheld)', data.informational ?? []);
     section('EMPLOYER CONTRIBUTIONS (not deducted from pay)', data.employerContributions);
 
     // ── Notes / footer ──────────────────────────────────────────────────

@@ -34,6 +34,7 @@ interface MyPayslip {
   loanDeduction: string;
   adjustmentNote: string | null;
   netPay: string;
+  statutoryInformational: boolean;
   run: { year: number; month: number; paidAt: string | null };
 }
 
@@ -53,6 +54,7 @@ interface Settings {
   nsitfPercent: string | number;
   itfEnabled: boolean;
   itfPercent: string | number;
+  statutoryInformational: boolean;
 }
 
 interface TaxStatus {
@@ -163,6 +165,7 @@ export default function PayrollPage() {
         nsitfPercent: Number(settings.nsitfPercent),
         itfEnabled: settings.itfEnabled,
         itfPercent: Number(settings.itfPercent),
+        statutoryInformational: settings.statutoryInformational,
       });
       setSettings(saved);
       setShowSettings(false);
@@ -333,7 +336,7 @@ export default function PayrollPage() {
                         </div>
                         <div>
                           <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                            Deductions
+                            {slip.statutoryInformational ? 'Statutory (included in pay)' : 'Deductions'}
                           </div>
                           <ItemLine label="PAYE tax" value={slip.paye} />
                           <ItemLine label="Pension" value={slip.pensionEmployee} />
@@ -341,6 +344,12 @@ export default function PayrollPage() {
                           <ItemLine label="NHIS" value={slip.nhis} />
                           <ItemLine label="Other" value={slip.otherDeductions} />
                           <ItemLine label="Loan repayment" value={slip.loanDeduction} />
+                          {slip.statutoryInformational && (
+                            <p className="mt-2 text-xs text-slate-400">
+                              Statutory amounts are shown for information only — they are paid out with your
+                              salary, not withheld. Only “Other” and loan repayments reduce net pay.
+                            </p>
+                          )}
                         </div>
                         <div>
                           <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -407,6 +416,18 @@ export default function PayrollPage() {
               <div className="text-xs font-medium text-slate-500">
                 Deductions (off = nothing withheld; payslips show 0)
               </div>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={settings.statutoryInformational}
+                  onChange={(e) => setSettings((s) => s && { ...s, statutoryInformational: e.target.checked })}
+                />
+                <span>
+                  Informational only — show statutory amounts (PAYE, pension, NHF, NHIS) on payslips but pay them
+                  out with the salary; nothing is withheld and net pay stays the full salary.
+                </span>
+              </label>
               <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"

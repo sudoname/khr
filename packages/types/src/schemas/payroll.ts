@@ -21,6 +21,9 @@ export const payrollSettingsSchema = z
     nsitfPercent: percent.default(1),
     itfEnabled: z.boolean().default(false),
     itfPercent: percent.default(1),
+    // When true, statutory amounts (PAYE, pension, NHF, NHIS) are shown on
+    // payslips but not withheld — net pay stays the full salary.
+    statutoryInformational: z.boolean().default(false),
   })
   .refine((v) => v.basicPercent + v.housingPercent + v.transportPercent <= 100, {
     message: 'Basic + housing + transport must not exceed 100%',

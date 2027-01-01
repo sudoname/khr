@@ -114,6 +114,14 @@ export interface PayrollComputeSettings {
   nsitfPercent: Decimal;
   itfEnabled: boolean;
   itfPercent: Decimal;
+  /**
+   * Informational statutory mode: PAYE/pension/NHF/NHIS are computed and
+   * reported on the payslip but NOT subtracted from net pay — the employee
+   * receives the full salary and the statutory components are treated as
+   * paid out with it. Post-tax items (other deductions, loan repayments)
+   * still reduce net pay as usual.
+   */
+  statutoryInformational?: boolean;
   /** Employees at or below this gross monthly amount are PAYE-exempt. */
   minimumWageMonthly?: Decimal;
 }
@@ -135,6 +143,7 @@ export function toComputeSettings(raw: {
   nsitfPercent?: DecimalValue;
   itfEnabled?: boolean;
   itfPercent?: DecimalValue;
+  statutoryInformational?: boolean;
   minimumWageMonthly?: DecimalValue;
 }): PayrollComputeSettings {
   return {
@@ -156,6 +165,7 @@ export function toComputeSettings(raw: {
     nsitfPercent: new D(raw.nsitfPercent ?? 1),
     itfEnabled: raw.itfEnabled ?? false,
     itfPercent: new D(raw.itfPercent ?? 1),
+    statutoryInformational: raw.statutoryInformational ?? false,
     minimumWageMonthly:
       raw.minimumWageMonthly === undefined ? undefined : new D(raw.minimumWageMonthly),
   };
@@ -311,9 +321,14 @@ export function computePayslip(
   const nhf = round2(nhfAnnual.div(TWELVE));
   const nhis = round2(nhisAnnual.div(TWELVE));
   const paye = round2(payeAnnual.div(TWELVE).add(bonusTax));
-  const netPay = round2(
-    grossMonthly.add(bonus).sub(paye).sub(pensionEmployee).sub(nhf).sub(nhis).sub(otherDeductions),
-  );
+  // Informational mode: statutory amounts are reported but not withheld —
+  // the employee is paid the full salary and the components are considered
+  // paid out with it. Post-tax deductions still come off net pay.
+  const netPay = settings.statutoryInformational
+    ? round2(grossMonthly.add(bonus).sub(otherDeductions))
+    : round2(
+        grossMonthly.add(bonus).sub(paye).sub(pensionEmployee).sub(nhf).sub(nhis).sub(otherDeductions),
+      );
 
   const nsitf = settings.nsitfEnabled ? round2(pct(grossMonthly, settings.nsitfPercent)) : ZERO;
   const itf = settings.itfEnabled ? round2(pct(grossMonthly, settings.itfPercent)) : ZERO;

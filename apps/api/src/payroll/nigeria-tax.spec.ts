@@ -314,6 +314,44 @@ describe('computePayslip — PAYE opt-out (payeEnabled: false)', () => {
   });
 });
 
+describe('computePayslip — informational statutory mode', () => {
+  it('reports PAYE and pension but does not withhold them (₦120,000 example)', () => {
+    const slip = slipFor(120_000, 'NTA_2025', { statutoryInformational: true });
+    // Statutory amounts are still computed and shown…
+    expect(n(slip.paye)).toBe(6_560); // 524,800 above the zero band @ 15% / 12
+    expect(n(slip.pensionEmployee)).toBe(9_600);
+    expect(n(slip.pensionEmployer)).toBe(12_000);
+    // …but net pay stays the full salary.
+    expect(n(slip.netPay)).toBe(120_000);
+  });
+
+  it('still takes post-tax deductions off net pay', () => {
+    const slip = computePayslip(
+      { grossMonthly: new D(120_000), otherDeductions: new D(10_000) },
+      { ...SETTINGS, statutoryInformational: true },
+      'NTA_2025',
+    );
+    expect(n(slip.netPay)).toBe(110_000);
+  });
+
+  it('adds bonuses to net in full while still reporting bonus tax in PAYE', () => {
+    const base = slipFor(120_000, 'NTA_2025', { statutoryInformational: true });
+    const slip = computePayslip(
+      { grossMonthly: new D(120_000), bonus: new D(50_000) },
+      { ...SETTINGS, statutoryInformational: true },
+      'NTA_2025',
+    );
+    expect(n(slip.paye)).toBeGreaterThan(n(base.paye)); // marginal bonus tax reported
+    expect(n(slip.netPay)).toBe(170_000);
+  });
+
+  it('defaults off so normal withholding is unchanged', () => {
+    expect(SETTINGS.statutoryInformational).toBe(false);
+    const slip = slipFor(120_000, 'NTA_2025');
+    expect(n(slip.netPay)).toBe(120_000 - 6_560 - 9_600);
+  });
+});
+
 describe('gross-to-net reconciliation', () => {
   const cases: Array<[string, 'PITA_FA2020' | 'NTA_2025', Partial<PayrollComputeSettings>]> = [
     ['100000', 'PITA_FA2020', {}],

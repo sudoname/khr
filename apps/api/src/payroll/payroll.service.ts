@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS: PayrollSettingsInput = {
   nsitfPercent: 1,
   itfEnabled: false,
   itfPercent: 1,
+  statutoryInformational: false,
 };
 
 @Injectable()
@@ -387,6 +388,7 @@ export class PayrollService {
             nsitf: s.computed.nsitf,
             itf: s.computed.itf,
             taxRegime: regime,
+            statutoryInformational: settings.statutoryInformational ?? false,
           })),
         });
         const slipIds = new Map(created.map((slip) => [slip.employeeId, slip.id]));
@@ -743,6 +745,19 @@ export class PayrollService {
     const nonZero = (lines: PayslipPdfLine[]) =>
       lines.filter((l) => keep.has(l.label) || l.current !== 0 || l.ytd !== 0);
 
+    // Statutory employee-side lines: real deductions normally; in
+    // informational mode they are shown separately and not withheld.
+    const statutoryLines: PayslipPdfLine[] = [
+      { label: 'PAYE tax', current: Number(slip.paye), ytd: n(sum.paye) },
+      { label: 'Pension (employee)', current: Number(slip.pensionEmployee), ytd: n(sum.pensionEmployee) },
+      { label: 'NHF', current: Number(slip.nhf), ytd: n(sum.nhf) },
+      { label: 'NHIS', current: Number(slip.nhis), ytd: n(sum.nhis) },
+    ];
+    const otherLines: PayslipPdfLine[] = [
+      { label: 'Other deductions', current: Number(slip.otherDeductions), ytd: n(sum.otherDeductions) },
+      { label: 'Loan repayment', current: Number(slip.loanDeduction), ytd: n(sum.loanDeduction) },
+    ];
+
     const period = `${MONTH_NAMES[slip.run.month - 1]} ${slip.run.year}`;
     const pdf = await renderPayslipPdf({
       companyName: company?.name ?? 'KHR',
@@ -764,14 +779,10 @@ export class PayrollService {
         { label: 'Other allowances', current: Number(otherAllowCurrent), ytd: Number(otherAllowYtd) },
         { label: 'Bonus', current: Number(slip.bonus), ytd: n(sum.bonus) },
       ]),
-      deductions: nonZero([
-        { label: 'PAYE tax', current: Number(slip.paye), ytd: n(sum.paye) },
-        { label: 'Pension (employee)', current: Number(slip.pensionEmployee), ytd: n(sum.pensionEmployee) },
-        { label: 'NHF', current: Number(slip.nhf), ytd: n(sum.nhf) },
-        { label: 'NHIS', current: Number(slip.nhis), ytd: n(sum.nhis) },
-        { label: 'Other deductions', current: Number(slip.otherDeductions), ytd: n(sum.otherDeductions) },
-        { label: 'Loan repayment', current: Number(slip.loanDeduction), ytd: n(sum.loanDeduction) },
-      ]),
+      deductions: slip.statutoryInformational
+        ? nonZero(otherLines)
+        : nonZero([...statutoryLines, ...otherLines]),
+      informational: slip.statutoryInformational ? nonZero(statutoryLines) : [],
       employerContributions: nonZero([
         { label: 'Pension (employer)', current: Number(slip.pensionEmployer), ytd: n(sum.pensionEmployer) },
         { label: 'NSITF', current: Number(slip.nsitf), ytd: n(sum.nsitf) },
