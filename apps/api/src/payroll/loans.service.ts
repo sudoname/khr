@@ -219,8 +219,10 @@ export class LoansService {
     if (loan.employeeId !== employeeId) {
       throw new ForbiddenException('Only the borrower can sign the loan agreement.');
     }
-    if (loan.status !== 'APPROVED') {
-      throw new ConflictException('The agreement is signed after approval and before payout.');
+    // DISBURSED is allowed too: loans paid out before on-screen signing shipped
+    // can still collect the missing signatures while the agreement is in force.
+    if (loan.status !== 'APPROVED' && loan.status !== 'DISBURSED') {
+      throw new ConflictException('The agreement can be signed once the loan is approved.');
     }
     if (loan.signedAt) throw new ConflictException('This agreement has already been signed.');
 
@@ -242,7 +244,7 @@ export class LoansService {
       .digest('hex');
 
     const signed = await this.prisma.tenant(companyId).employeeLoan.update({
-      where: { id, companyId, status: 'APPROVED', signedAt: null },
+      where: { id, companyId, status: { in: ['APPROVED', 'DISBURSED'] }, signedAt: null },
       data: {
         signedAt, signedName, signatureImage: input.signatureImage, signatureHash, signatureIp,
         signatureLat: input.latitude ?? null, signatureLng: input.longitude ?? null,
@@ -272,8 +274,9 @@ export class LoansService {
     if (loan.employeeId === this.ctx.employeeIdOrNull || loan.applicantId === userId) {
       throw new ForbiddenException('Another administrator must sign your own loan for the company.');
     }
-    if (loan.status !== 'APPROVED') {
-      throw new ConflictException('The agreement is signed after approval and before payout.');
+    // DISBURSED is allowed too — see sign() above.
+    if (loan.status !== 'APPROVED' && loan.status !== 'DISBURSED') {
+      throw new ConflictException('The agreement can be signed once the loan is approved.');
     }
     if (loan.employerSignedAt) throw new ConflictException('The company has already signed this agreement.');
 
@@ -297,7 +300,7 @@ export class LoansService {
       .digest('hex');
 
     const signed = await this.prisma.tenant(companyId).employeeLoan.update({
-      where: { id, companyId, status: 'APPROVED', employerSignedAt: null },
+      where: { id, companyId, status: { in: ['APPROVED', 'DISBURSED'] }, employerSignedAt: null },
       data: {
         employerSignedAt, employerSignedById: userId, employerSignedName,
         employerSignatureImage: input.signatureImage, employerSignatureHash, employerSignatureIp,

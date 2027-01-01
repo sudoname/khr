@@ -197,7 +197,9 @@ function LoanRow({ loan, review, sign, employerSign }: {
           ))}
         </details>
       )}
-      {sign && loan.status === 'APPROVED' && !loan.signedAt && (
+      {/* DISBURSED too: loans paid out before on-screen signing shipped can
+          still collect the missing signatures. */}
+      {sign && (loan.status === 'APPROVED' || loan.status === 'DISBURSED') && !loan.signedAt && (
         <Button onClick={sign}>Review &amp; sign agreement</Button>
       )}
       {review && !loan.isOwn && (loan.status === 'PENDING' || loan.status === 'APPROVED') && (
@@ -216,6 +218,9 @@ function LoanRow({ loan, review, sign, employerSign }: {
               </>}
           <Button variant="secondary" onClick={() => review('reject')}>Decline</Button>
         </div>
+      )}
+      {employerSign && loan.status === 'DISBURSED' && !loan.employerSignedAt && (
+        <Button onClick={employerSign}>Sign for the company</Button>
       )}
     </article>
   );
