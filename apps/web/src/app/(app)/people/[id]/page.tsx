@@ -113,6 +113,7 @@ export default function EmployeeProfilePage() {
   const [emp, setEmp] = useState<EmployeeDetail | null>(null);
   const [jobs, setJobs] = useState<{ id: string; title: string }[]>([]);
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
+  const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
   const [history, setHistory] = useState<EmploymentEvent[] | null>(null);
   const [comp, setComp] = useState<Compensation[] | null>(null);
   const [error, setError] = useState('');
@@ -148,10 +149,11 @@ export default function EmployeeProfilePage() {
   }, [load]);
 
   useEffect(() => {
-    // Catalogs are only needed for the edit modal's job/location selectors.
+    // Catalogs are only needed for the edit modal's job/location/department selectors.
     if (!can('employee.write')) return;
     api.get<{ id: string; title: string }[]>('/jobs').then(setJobs).catch(() => setJobs([]));
     api.get<{ id: string; name: string }[]>('/locations').then(setLocations).catch(() => setLocations([]));
+    api.get<{ id: string; name: string }[]>('/departments').then(setDepartments).catch(() => setDepartments([]));
   }, [can]);
 
   useEffect(() => {
@@ -210,6 +212,7 @@ export default function EmployeeProfilePage() {
         jobTitle: emp.jobTitle,
         jobId: emp.job?.id ?? '',
         locationId: emp.location?.id ?? '',
+        departmentId: emp.department?.id ?? '',
         grade: emp.grade ?? '',
         phone: emp.phone ?? '',
         personalEmail: emp.personalEmail ?? '',
@@ -695,6 +698,18 @@ export default function EmployeeProfilePage() {
                   {locations.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            {departments.length > 0 && (
+              <Field label="Department">
+                <Select value={form.departmentId ?? ''} onChange={setF('departmentId')}>
+                  <option value="">None</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
                     </option>
                   ))}
                 </Select>
